@@ -5,6 +5,8 @@
   let editId = null;
   let draftCriteria = G.newCriteriaBox();   // criteria being edited in the modal
   let testPrintings = [];
+  let moveMode = "all";                     // "all" | "rule" (Move box in the edit popup)
+  let moveCriteria = G.newCriteriaBox();    // its own draft, separate from the putaway rules
   let viewMode = "compact";                 // "compact" (table) or "cards" (tiles)
 
   const PRESETS = G.LOC_TYPES;
@@ -333,6 +335,46 @@
     runTest();
   }
 
+  /* ============================== Move box ============================== */
+  // By-rule mode starts with one empty "Set code starts with" condition.
+  function freshMoveCriteria() {
+    const box = G.newCriteriaBox();
+    const r = G.newRule();
+    r.field = "set"; r.op = "startsWith"; r.value = [];
+    box.conditions.push(G.normalizeRule(r));
+    return box;
+  }
+  function setMoveMode(mode) {
+    moveMode = mode;
+    $("elMoveModeAll").classList.toggle("active", mode === "all");
+    $("elMoveModeRule").classList.toggle("active", mode === "rule");
+    $("elMoveRuleWrap").hidden = mode !== "rule";
+    if (mode === "rule") G.renderCriteriaBuilder($("elMoveRules"), moveCriteria, updateMoveHint);
+    updateMoveHint();
+  }
+  function updateMoveHint() {
+    const hint = $("elMoveHint"), btn = $("elMoveAll");
+    hint.className = "hint";
+    const st = G.locStats(editId);
+    const others = G.state.locations.length - 1;
+    if (moveMode === "all") {
+      btn.textContent = "Move all";
+      btn.disabled = others <= 0 || st.rows === 0;
+      hint.textContent = st.rows === 0 ? "This location is empty — nothing to move."
+        : others <= 0 ? "Create another location first."
+        : "Moves all " + st.cards + " card(s) in " + st.rows + " stack(s), cost basis included.";
+      return;
+    }
+    btn.textContent = "Move matching";
+    const hit = G.stacksMatchingRule(editId, moveCriteria);
+    const n = hit.reduce((s, r) => s + r.quantity, 0);
+    const active = !!G.pruneBlankConditions(moveCriteria);
+    btn.disabled = others <= 0 || !hit.length;
+    hint.textContent = others <= 0 ? "Create another location first."
+      : !active ? "Fill in a condition to choose which cards move."
+      : "Matches " + n + " card(s) in " + hit.length + " stack(s) (of " + st.cards + " here). Sealed stock stays put.";
+  }
+
   /* ============================== Rule test ============================== */
   async function loadTestPrintings(name) {
     testPrintings = await UI.loadPrintingSelect("elTestPrint", name);
@@ -419,12 +461,8 @@
         " already over the per-card cap</span>" : "");
 
     UI.fillLocationSelect($("elMoveDest"), null, { exclude: id });
-    const others = G.state.locations.length - 1;
-    $("elMoveAll").disabled = others <= 0 || st.rows === 0;
-    $("elMoveHint").className = "hint";
-    $("elMoveHint").textContent = st.rows === 0 ? "This location is empty — nothing to move."
-      : others <= 0 ? "Create another location first."
-      : "Moves all " + st.cards + " card(s) in " + st.rows + " stack(s), cost basis included.";
+    moveCriteria = freshMoveCriteria();
+    setMoveMode("all");
 
     $("elTestName").value = ""; $("elTestPrint").innerHTML = '<option value="">— pick a card —</option>';
     testPrintings = [];
@@ -504,15 +542,18 @@
   async function moveAll() {
     const src = G.locById(editId);
     if (!src) return;
+    const byRule = moveMode === "rule";
     const dest = $("elMoveDest").value;
     if (!G.locById(dest) || dest === editId) {
       $("elMoveHint").textContent = "Choose a different destination.";
       $("elMoveHint").className = "hint warn";
       return;
     }
-    const moving = G.state.cards.filter(r => r.locationId === editId);
-    const movingSealed = G.state.sealed.filter(r => r.locationId === editId);
+    const moving = byRule ? G.stacksMatchingRule(editId, moveCriteria) : G.state.cards.filter(r => r.locationId === editId);
+    const movingSealed = byRule ? [] : G.state.sealed.filter(r => r.locationId === editId);
     if (!moving.length && !movingSealed.length) return;
+    const ruleLabel = byRule ? G.criteriaExpressionText(moveCriteria) : "";
+    const sealedStays = byRule && G.state.sealed.some(r => r.locationId === editId);
     const cards = moving.reduce((s, r) => s + r.quantity, 0);
     const sealedQty = movingSealed.reduce((s, r) => s + r.quantity, 0);
     // Sealed stock has no capacity-ceiling concept today (locStats' cap is
@@ -527,14 +568,18 @@
       const parts = [];
       if (cards) parts.push(cards + " card(s)");
       if (sealedQty) parts.push(sealedQty + " sealed item(s)");
-      const ok = await UI.confirmDialog('Move all ' + parts.join(" and ") + ' from "' + src.name + '" into "' + G.locName(dest) + '"?',
-        { title: "Move all stock?" });
+      const ok = byRule
+        ? await UI.confirmDialog('Move ' + parts.join(" and ") + ' matching "' + ruleLabel + '" from "' + src.name + '" into "' +
+            G.locName(dest) + '"?' + (sealedStays ? "\n\nSealed stock here is not moved by a rule." : ""), { title: "Move matching cards?" })
+        : await UI.confirmDialog('Move all ' + parts.join(" and ") + ' from "' + src.name + '" into "' + G.locName(dest) + '"?',
+          { title: "Move all stock?" });
       if (!ok) return;
     }
 
     for (const r of moving) {
       G.logAudit({ action: "move", ...G.auditCard(r), qty: r.quantity, oldQty: r.quantity, newQty: r.quantity,
-        from: src.name, to: G.locName(dest), note: "Location emptied into " + G.locName(dest) });
+        from: src.name, to: G.locName(dest),
+        note: byRule ? "Moved by rule (" + ruleLabel + ") into " + G.locName(dest) : "Location emptied into " + G.locName(dest) });
       r.locationId = dest;
     }
     G.normalizeMerge({ silent: true });
@@ -544,7 +589,7 @@
     const parts = [];
     if (cards) parts.push(cards + " card(s)");
     if (sealedQty) parts.push(sealedQty + " sealed item(s)");
-    UI.toast('Moved ' + parts.join(" and ") + ' from "' + src.name + '" to "' + G.locName(dest) + '". Undo puts them back.', "ok");
+    UI.toast((byRule ? 'Moved matching ' : 'Moved ') + parts.join(" and ") + ' from "' + src.name + '" to "' + G.locName(dest) + '". Undo puts them back.', "ok");
   }
 
   async function deleteLocation() {
@@ -651,6 +696,15 @@
     $("elCancel").onclick = () => UI.hideModal("locModal");
     $("elDelete").onclick = deleteLocation;
     $("elMoveAll").onclick = moveAll;
+    $("elMoveModeAll").onclick = () => setMoveMode("all");
+    $("elMoveModeRule").onclick = () => setMoveMode("rule");
+    $("elMoveCopyRules").onclick = () => {
+      const l = G.locById(editId);
+      const src = l && l.putaway && l.putaway.rules;
+      moveCriteria = G.normalizeCriteriaBox(JSON.parse(JSON.stringify(src || {})));
+      if (!G.criteriaConditions(moveCriteria).length) moveCriteria = freshMoveCriteria();
+      setMoveMode("rule");
+    };
     $("elTestPrint").onchange = runTest;
     $("elTestFoil").onchange = runTest;
     $("locModal").addEventListener("click", e => { if (e.target.id === "locModal") UI.hideModal("locModal"); });

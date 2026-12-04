@@ -29,9 +29,13 @@ function freshDataDir() {
   return dir;
 }
 
+// Timestamps are relative to now so these tests cannot age past audit retention.
+const dayOf = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+const daysAgo = (n, time) => dayOf(n) + "T" + time;
+
 function entry(overrides) {
   return Object.assign({
-    id: "e-default", ts: "2026-09-10T12:00:00.000Z", action: "add",
+    id: "e-default", ts: daysAgo(2, "12:00:00.000Z"), action: "add",
     name: "Lightning Bolt", set: "lea", collector: "162", note: ""
   }, overrides);
 }
@@ -49,12 +53,12 @@ test("append: a retried POST (same entry ids) never double-appends", async () =>
 test("append: entries land in the day file matching their own ts, and read back newest-first", async () => {
   freshDataDir();
   await audit.append("u1", [
-    entry({ id: "e1", ts: "2026-09-08T09:00:00.000Z" }),
-    entry({ id: "e2", ts: "2026-09-10T09:00:00.000Z" }),
-    entry({ id: "e3", ts: "2026-09-10T15:00:00.000Z" })
+    entry({ id: "e1", ts: daysAgo(4, "09:00:00.000Z") }),
+    entry({ id: "e2", ts: daysAgo(2, "09:00:00.000Z") }),
+    entry({ id: "e3", ts: daysAgo(2, "15:00:00.000Z") })
   ]);
   const dates = await audit.availableDates("u1");
-  assert.deepEqual(dates, ["2026-09-10", "2026-09-08"], "newest date first");
+  assert.deepEqual(dates, [dayOf(2), dayOf(4)], "newest date first");
   const { entries } = await audit.query("u1", {});
   assert.deepEqual(entries.map(e => e.id), ["e3", "e2", "e1"], "newest timestamp first, across day files");
 });
@@ -81,11 +85,11 @@ test("query: filters by action and a free-text query over the searchable fields"
 test("query: from/to date range and limit/offset pagination, with total reflecting the whole matched range not just the page", async () => {
   freshDataDir();
   await audit.append("u1", [
-    entry({ id: "e1", ts: "2026-09-01T00:00:00.000Z" }),
-    entry({ id: "e2", ts: "2026-09-05T00:00:00.000Z" }),
-    entry({ id: "e3", ts: "2026-09-10T00:00:00.000Z" })
+    entry({ id: "e1", ts: daysAgo(11, "00:00:00.000Z") }),
+    entry({ id: "e2", ts: daysAgo(7, "00:00:00.000Z") }),
+    entry({ id: "e3", ts: daysAgo(2, "00:00:00.000Z") })
   ]);
-  const ranged = await audit.query("u1", { from: "2026-09-02", to: "2026-09-10" });
+  const ranged = await audit.query("u1", { from: dayOf(10), to: dayOf(2) });
   assert.equal(ranged.total, 2, "e1 (09-01) falls outside the range");
   assert.deepEqual(ranged.entries.map(e => e.id).sort(), ["e2", "e3"]);
 
@@ -173,7 +177,7 @@ test("query: set + collector narrow to one printing exactly, with an exact total
   freshDataDir();
   await audit.append("u1", [
     entry({ id: "p1", set: "LEA", collector: "161", name: "Lightning Bolt" }),
-    entry({ id: "p2", set: "lea", collector: "161", name: "Lightning Bolt", ts: "2026-09-10T12:01:00.000Z" }),
+    entry({ id: "p2", set: "lea", collector: "161", name: "Lightning Bolt", ts: daysAgo(2, "12:01:00.000Z") }),
     entry({ id: "p3", set: "lea", collector: "1610", name: "Lightning Bolt" }),
     entry({ id: "p4", set: "m10", collector: "161", name: "Lightning Bolt" })
   ]);

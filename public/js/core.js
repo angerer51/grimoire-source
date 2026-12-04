@@ -2786,7 +2786,9 @@ window.G = (function () {
       { op: "anyOf", label: "is any of" },
       { op: "noneOf", label: "is none of" },
       { op: "contains", label: "contains" },
-      { op: "notContains", label: "does not contain" }
+      { op: "notContains", label: "does not contain" },
+      { op: "startsWith", label: "starts with" },
+      { op: "notStartsWith", label: "does not start with" }
     ],
     number: [
       { op: "gte", label: "is at least" },
@@ -3572,6 +3574,28 @@ window.G = (function () {
       });
     }
     return out;
+  }
+
+  /* Stacks in a location that satisfy a criteria box, for "Move by rule" on
+     Locations. An empty/inactive box returns [] rather than everything, so a
+     blank rule can never silently move the whole location. */
+  function stacksMatchingRule(locationId, box) {
+    const pruned = pruneBlankConditions(box);
+    if (!pruned) return [];
+    return state.cards.filter(r => r.locationId === locationId && matchesCriteria(r, pruned));
+  }
+  /* A box with the unfilled conditions (on, but no value typed yet) taken
+     out, empty groups dropped, or null when nothing real is left. An
+     unfilled condition matches everything in the engine, which is right for
+     a putaway rule but would make a half-typed Move by rule move it all. */
+  function pruneBlankConditions(box) {
+    const filled = c => c.on && (["bool", "profit"].includes(fieldDef(c.field).kind) || ruleValueList(c).length > 0);
+    const prune = b => {
+      const conditions = (b.conditions || []).filter(filled);
+      const groups = (b.groups || []).map(prune).filter(Boolean);
+      return conditions.length || groups.length ? Object.assign({}, b, { conditions, groups }) : null;
+    };
+    return prune(box || {});
   }
 
   /* The reverse question from ruleBreakers(): not "does this card belong
@@ -11605,7 +11629,7 @@ window.G = (function () {
     matchRule, matchesCriteria, ruleText, criteriaExpressionText, criteriaConditions,
     normalizeCriteriaBox, newCriteriaBox, conditionRowEl, renderCriteriaBuilder,
     ruleFieldValue, typeParts, normColors, COLOR_LETTERS,
-    suggestLocation, putawayPlan, ruleBreakers, whatBelongsHere, consolidatePlan, consolidateTarget, candidates, allocatePutaway, binPlan,
+    suggestLocation, putawayPlan, ruleBreakers, stacksMatchingRule, pruneBlankConditions, whatBelongsHere, consolidatePlan, consolidateTarget, candidates, allocatePutaway, binPlan,
     applyPutawayLines, stagingBins, putawaySources, putawayLocationCount,
     stacksInLocation, totesByStack, shelfQty, toteWords, pickHolders, pickShortTote, catchUp, stampOwnSave, pickCycleCountBin, cycleSampleProgress, sampleBinStacks, matchStackInBin, applyCycleCountAdjustments,
     sameCardName, nameCountAt, oracleKey, putawayIndex, fitPutawayMoves, applySuggestedMoves,

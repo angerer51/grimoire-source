@@ -255,6 +255,8 @@
       case "isNot": return !(have.length === 1 && have[0] === want[0]);
       case "contains": return have.some(function (h) { return want.some(function (w) { return h.indexOf(w) >= 0; }); });
       case "notContains": return !have.some(function (h) { return want.some(function (w) { return h.indexOf(w) >= 0; }); });
+      case "startsWith": return have.some(function (h) { return want.some(function (w) { return h.indexOf(w) === 0; }); });
+      case "notStartsWith": return !have.some(function (h) { return want.some(function (w) { return h.indexOf(w) === 0; }); });
       default: return true;
     }
   }

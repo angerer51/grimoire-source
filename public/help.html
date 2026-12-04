@@ -170,7 +170,10 @@
         <li><b>+ Add group</b> nests another group. Example: <code>(Set is neo OR Set is mh3) AND Rarity is common</code>.</li>
         <li>A location with putaway on and no rules takes everything. It's your overflow box and always loses to a real rule.</li>
         <li>When several locations match equally, <b>Priority</b> decides.</li>
+        <li>Text fields such as <b>Set code</b> offer <b>is</b>, <b>contains</b> and <b>starts with</b> (and their opposites). <code>Set code starts with b</code> matches BLB, BRO, BIG and so on. Separate several values with commas to match any of them.</li>
       </ul>
+      <h3>Moving cards out of a location</h3>
+      <p>In <i>Edit &amp; rules</i>, the move box at the bottom has <b>Everything</b> and <b>By rule</b>. <b>By rule</b> uses the same condition builder, with its own rule that isn't saved to the location. It shows how many cards match, then <b>Move matching</b> moves just those stacks to the destination you pick. It can't run with an empty rule, leaves sealed stock where it is, and <b>Undo</b> puts the cards back.</p>
       <p class="doc-backtop"><a href="#top">↑ Back to top</a></p>
     </section>
 
@@ -830,6 +833,13 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.04-01</span><span class="ce-date">Dec 4, 2026</span></div>
+      <ul>
+        <li>New: on <b>Locations</b>, the move box in <b>Edit &amp; rules</b> has a <b>By rule</b> option. Build a rule (for example <b>Set code starts with b</b>) and <b>Move matching</b> moves only those cards into another location.</li>
+        <li>New: rules can now use <b>starts with</b> and <b>does not start with</b> on text fields such as set code, in Putaway, Listings and Bulk Price.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.11.24-04</span><span class="ce-date">Nov 24, 2026</span></div>
       <ul>

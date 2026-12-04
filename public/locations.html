@@ -180,7 +180,15 @@
 
     <hr>
     <div class="move-box">
-      <strong>Move all cards to another location</strong>
+      <strong>Move cards to another location</strong>
+      <div class="mode-toggle" role="group" aria-label="What to move" style="margin-top:8px">
+        <button type="button" id="elMoveModeAll" class="seg active">Everything</button>
+        <button type="button" id="elMoveModeRule" class="seg">By rule</button>
+      </div>
+      <div id="elMoveRuleWrap" hidden style="margin-top:8px">
+        <div id="elMoveRules"></div>
+        <div style="margin-top:6px"><button type="button" id="elMoveCopyRules" class="ghost">Start from this location's putaway rules</button></div>
+      </div>
       <div class="row" style="margin-top:8px">
         <label>Destination <select id="elMoveDest"></select></label>
         <button id="elMoveAll">Move all</button>

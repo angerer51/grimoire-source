@@ -264,3 +264,37 @@ test("scale: 70k lines into one empty sorted box (Fill a bin, no ceiling)", () =
   assert.equal(big.last.total, 70000);
   assert.ok(best < 18, "70k took " + best.toFixed(1) + "x the time of 10k (healthy ~9x, no chunk splitting ~28x)");
 });
+
+test("stacksMatchingRule picks whole stacks by rule, and never matches on an empty rule", () => {
+  const G = freshCore();
+  const rows = [card("blb", 1, 2), card("bro", 2, 1), card("neo", 3, 4), card("blb", 9, 1)];
+  rows.forEach(r => { r.locationId = "box"; });
+  rows[3].locationId = "other";
+  G.state.cards = rows;
+  const rule = G.newCriteriaBox();
+  assert.equal(G.stacksMatchingRule("box", rule).length, 0, "no conditions = nothing, not everything");
+  const c = G.newRule(); c.field = "set"; c.op = "startsWith"; c.value = ["b"];
+  rule.conditions.push(G.normalizeRule(c));
+  deq(G.stacksMatchingRule("box", rule).map(r => r.set), ["blb", "bro"]);
+  assert.equal(G.ruleText(rule.conditions[0]), "Set code starts with b");
+});
+
+test("stacksMatchingRule ignores blank conditions: a fresh 'starts with' rule and ANY-with-a-blank never move everything", () => {
+  const G = freshCore();
+  const rows = [card("blb", 1, 2), card("neo", 3, 4)];
+  rows.forEach(r => { r.locationId = "box"; });
+  G.state.cards = rows;
+  const cond = value => { const c = G.newRule(); c.field = "set"; c.op = "startsWith"; c.value = value; return G.normalizeRule(c); };
+  const blank = G.newCriteriaBox();
+  blank.conditions.push(cond([]));
+  assert.equal(G.stacksMatchingRule("box", blank).length, 0, "starting rule with no value matches nothing");
+  blank.conditions[0].value = ["  "];
+  assert.equal(G.stacksMatchingRule("box", blank).length, 0, "whitespace-only is blank too");
+  const any = G.newCriteriaBox();
+  any.combinator = "ANY";
+  any.conditions.push(cond([]), cond(["b"]));
+  deq(G.stacksMatchingRule("box", any).map(r => r.set), ["blb"], "the blank condition does not turn ANY into match-all");
+  const emptyGroup = G.newCriteriaBox();
+  emptyGroup.groups.push({ combinator: "ANY", not: false, conditions: [cond([])], groups: [] });
+  assert.equal(G.stacksMatchingRule("box", emptyGroup).length, 0, "a group with only blanks drops out");
+});
