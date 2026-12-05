@@ -32,6 +32,9 @@ const { Readable, PassThrough } = require("stream");
 const { once } = require("events");
 const store = require("./store");
 const integrations = require("./integrations");
+// The rule engine shared with the browser: the format list and the commander
+// tests live there, so a rule and Deck List's check agree (#538).
+const ruleEngine = require("../../public/js/priceRuleEngine.js");
 
 const SCRYFALL = "https://api.scryfall.com";
 const ACCEPT = "application/json;q=0.9,*/*;q=0.8";
@@ -191,8 +194,8 @@ function setHay(rec) {
    legality share one instance - there are only a few dozen distinct codes.
    Append-only: reordering or removing a format silently re-labels every
    code already sitting in cards.ndjson. */
-const LEGAL_FORMATS = ["standard", "pioneer", "modern", "premodern", "legacy", "vintage",
-  "pauper", "commander", "paupercommander", "oathbreaker"];
+// The list itself lives in priceRuleEngine.js (#538): rules read the same codes.
+const LEGAL_FORMATS = ruleEngine.LEGAL_FORMATS;
 const LEGAL_CHAR = { legal: "l", not_legal: "n", banned: "b", restricted: "r" };
 // Bounded anyway, even though real data only ever produces a few dozen
 // codes - past the cap a code just isn't shared, nothing breaks.
@@ -1240,7 +1243,6 @@ function legality(names) {
      walker  - is a planeswalker (Oathbreaker's commander slot)
      partner - can share the command zone with a second commander */
 const COPY_WORDS = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
-const PARTNER_KEYWORDS = ["partner", "partner with", "friends forever", "choose a background", "doctor's companion"];
 function deckRules(arr) {
   const c = arr.find(x => x.lang === "en") || arr[0];
   const withCode = c.legal ? c : arr.find(x => x.legal);
@@ -1252,14 +1254,15 @@ function deckRules(arr) {
     const m = oracle.match(/A deck can have up to (\w+) cards named/i);
     if (m) copies = COPY_WORDS[m[1].toLowerCase()] || Number(m[1]) || 0;
   }
-  const kw = (c.keywords || []).map(k => String(k).toLowerCase());
   return {
     legal: withCode ? withCode.legal : "",
     ci: ["W", "U", "B", "R", "G"].filter(x => (c.colorIdentity || []).includes(x)).join(""),
     copies,
-    lead: (/\bLegendary\b/.test(front) && /\bCreature\b/.test(front)) || /can be your commander/i.test(oracle),
+    // Shared with the rule builder's "Can be your commander" and "Can
+    // partner / Background" conditions (#538), so the two never disagree.
+    lead: ruleEngine.canBeCommander(c.typeLine, oracle),
     walker: /\bPlaneswalker\b/.test(front),
-    partner: kw.some(k => PARTNER_KEYWORDS.includes(k)) || /\bBackground\b/.test(front)
+    partner: ruleEngine.canPartner(c.typeLine, c.keywords)
   };
 }
 

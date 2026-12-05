@@ -552,6 +552,13 @@ async function refreshRowPrices(ownerKey) {
   for (const r of state.cards) {
     const p = cards.priceFor(r.set, r.collector, r.lang, r.finish);
     if (p != null && p !== r.price) { r.price = p; changed++; }
+    // Format legality (#538): the rule builder's "Legal in a format" reads
+    // the stack's own copy of the card's code, so stacks added before it was
+    // kept get one here, and a ban reaches every stack within a day. One
+    // short shared string per stack; a card the index doesn't know keeps
+    // whatever it had.
+    const legal = r.set ? (cards.cardByKey(r.set, r.collector, r.lang) || {}).legal : "";
+    if (legal && legal !== r.legal) { r.legal = legal; changed++; }
   }
   if (changed) {
     try {

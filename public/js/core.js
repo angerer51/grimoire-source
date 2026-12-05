@@ -1107,10 +1107,13 @@ window.G = (function () {
 
   /* oracleId is in here so "the same card" can be counted across printings and
      languages - a Japanese Lightning Bolt and a 2X2 Lightning Bolt share an
-     oracle id but not a name. The per-name cap on a location depends on it. */
+     oracle id but not a name. The per-name cap on a location depends on it.
+     `legal` (#538) is the card's format-legality code (RuleEngine.LEGAL_FORMATS)
+     for the rule builder's "Legal in a format": one short string per stack,
+     kept current by Refresh prices & data and the server's daily row refresh. */
   const META_KEYS = ["oracleId", "typeLine", "oracle", "manaCost", "cmc", "colors", "colorIdentity",
     "keywords", "artist", "releasedAt", "setType", "promo", "fullArt", "reserved", "borderColor",
-    "layout", "power", "toughness", "edhrecRank", "imageUrl"];
+    "layout", "power", "toughness", "edhrecRank", "imageUrl", "legal"];
 
   function pickMeta(card) {
     const out = {};
@@ -1361,6 +1364,8 @@ window.G = (function () {
       power: c.power == null ? "" : c.power, toughness: c.toughness == null ? "" : c.toughness,
       edhrecRank: c.edhrecRank == null ? null : Number(c.edhrecRank),
       imageUrl: c.imageUrl || "",
+      // Format legality code (#538, see META_KEYS); left off until known.
+      ...(c.legal && typeof c.legal === "string" ? { legal: c.legal } : null),
       lookupFail: (c.lookupFail && typeof c.lookupFail === "object") ? c.lookupFail : null,
       priceNote: c.priceNote || "",
       ...(loans ? { loans } : null),
@@ -2741,10 +2746,18 @@ window.G = (function () {
   const PUTAWAY_FIELDS = [
     { key: "colorIdentity", label: "Color identity", kind: "colors" },
     { key: "colors", label: "Card colors", kind: "colors" },
+    // #538: how many of W/U/B/R/G (colorless is 0).
+    { key: "identityCount", label: "Number of identity colors", kind: "number" },
+    { key: "colorCount", label: "Number of card colors", kind: "number" },
     { key: "rarity", label: "Rarity", kind: "enum", options: ["common", "uncommon", "rare", "mythic", "special", "bonus"] },
     { key: "supertype", label: "Supertype", kind: "enum", options: SUPERTYPES },
     { key: "type", label: "Card type", kind: "enum", options: ["artifact", "battle", "creature", "enchantment", "instant", "land", "planeswalker", "sorcery", "kindred", "tribal", "dungeon", "plane", "scheme", "vanguard", "conspiracy", "phenomenon", "emblem"] },
     { key: "subtype", label: "Subtype", kind: "text", placeholder: "e.g. goblin, equipment" },
+    // #538: the same tests as Deck List's format check (RuleEngine.canBeCommander
+    // / canPartner), and the card's own legality code per format.
+    { key: "commander", label: "Can be your commander", kind: "bool" },
+    { key: "partner", label: "Can partner / Background", kind: "bool" },
+    { key: "legal", label: "Format legality", kind: "legal", options: window.RuleEngine.LEGAL_FORMATS },
     { key: "set", label: "Set code", kind: "text", placeholder: "e.g. neo, mh3" },
     { key: "setName", label: "Set name", kind: "text", placeholder: "e.g. Modern Horizons" },
     { key: "setType", label: "Set type", kind: "text", placeholder: "e.g. expansion, masters, commander" },
@@ -2803,8 +2816,15 @@ window.G = (function () {
     profit: [
       { op: "profitable", label: "is profitable" },
       { op: "unprofitable", label: "is unprofitable" }
+    ],
+    // #538: the value is one format (RuleEngine.LEGAL_FORMATS).
+    legal: [
+      { op: "legal", label: "is legal in" },
+      { op: "banned", label: "is banned in" },
+      { op: "notLegal", label: "is not legal in" }
     ]
   };
+  const formatName = f => window.RuleEngine.LEGAL_FORMAT_NAMES[f] || f;
   const PROFIT_UNITS = [{ key: "usd", label: "$ per copy" }, { key: "pct", label: "% of cost" }];
   const opsFor = key => OPS_BY_KIND[fieldDef(key).kind] || OPS_BY_KIND.text;
 
@@ -2823,6 +2843,8 @@ window.G = (function () {
     };
     // Profit vs cost's margin unit; no other field carries one.
     if (kind === "profit") out.unit = src.unit === "pct" ? "pct" : "usd";
+    // Format legality always names one format; Commander until picked.
+    if (kind === "legal") out.value = fieldDef(key).options.includes(String(out.value).toLowerCase()) ? String(out.value).toLowerCase() : "commander";
     return out;
   }
   const newRule = () => normalizeRule({ field: "colorIdentity", op: "exactly", value: [] });
@@ -2851,6 +2873,11 @@ window.G = (function () {
     const vals = ruleValueList(rule);
     const shown = def.kind === "colors" ? vals.map(v => v.toUpperCase()).join("") : vals.join(", ");
     if (def.kind === "bool") return def.label + " " + opLabel;
+    // "Legal in Commander", "Banned in Modern", "Not legal in Pauper".
+    if (def.kind === "legal") {
+      const words = opLabel.replace(/^is /, "");
+      return words.charAt(0).toUpperCase() + words.slice(1) + " " + formatName(vals[0] || "commander");
+    }
     if (def.kind === "profit") {
       const m = window.RuleEngine.profitMargin(rule);
       if (!(m > 0)) return def.label + " " + opLabel;
@@ -2861,9 +2888,9 @@ window.G = (function () {
 
   /* A criteria "box" is { combinator: "ALL"|"ANY", not, conditions, groups }
      - see window.RuleEngine's matchesCriteria for the matching semantics.
-     `groups` is normally one level deep (a group has conditions but no
-     sub-groups of its own) - that is a UI/normalization choice, not
-     something the engine itself enforces. normalizeCriteriaBox turns legacy
+     Groups nest to any depth, as the builder's "+ Add group" inside a group
+     makes them (#538: this used to keep one level only, so a group saved
+     inside a group was dropped). normalizeCriteriaBox turns legacy
      data (a bare array of conditions, from before grouping existed) or a
      partial/missing box into the canonical shape with real ids. */
   function normalizeCriteriaBox(box) {
@@ -2872,11 +2899,19 @@ window.G = (function () {
       combinator: shaped.combinator,
       not: shaped.not,
       conditions: shaped.conditions.map(normalizeRule),
-      groups: shaped.groups.map(g => {
-        const gs = window.RuleEngine.normalizeCriteriaShape(g);
-        return { combinator: gs.combinator, not: gs.not, conditions: gs.conditions.map(normalizeRule) };
-      })
+      groups: shaped.groups.map(normalizeCriteriaBox)
     };
+  }
+  /* A deep copy with fresh ids on every condition (Duplicate a location,
+     paste a copied rule, a preset): rows are never the same objects, or the
+     same datalist ids ("opts_<id>"), as the ones they came from. */
+  function cloneCriteriaBox(box) {
+    const fresh = b => ({
+      combinator: b.combinator, not: b.not,
+      conditions: b.conditions.map(r => Object.assign({}, r, { id: uid() })),
+      groups: b.groups.map(fresh)
+    });
+    return fresh(normalizeCriteriaBox(JSON.parse(JSON.stringify(box || {}))));
   }
   const newCriteriaBox = () => normalizeCriteriaBox(null);
 
@@ -2886,7 +2921,7 @@ window.G = (function () {
      NOT reflect AND/OR/NOT/group structure - just every row that exists. */
   function criteriaConditions(box) {
     const b = box || {};
-    return [].concat(b.conditions || [], ...(b.groups || []).map(g => g.conditions || []));
+    return [].concat(b.conditions || [], ...(b.groups || []).map(criteriaConditions));
   }
 
   /* Plain-text rendering of a criteria box's ALL/ANY + NOT + grouping, e.g.
@@ -2952,6 +2987,10 @@ window.G = (function () {
         (c === "C" ? "Colorless" : c) + "</label>").join("") + "</div>";
     } else if (def.kind === "bool") {
       valHtml = '<span class="muted">no value needed</span>';
+    } else if (def.kind === "legal") {
+      const cur = vals.length ? vals[0].toLowerCase() : "commander";
+      valHtml = '<select data-r="value" aria-label="Format">' + def.options.map(f =>
+        '<option value="' + f + '"' + (f === cur ? " selected" : "") + ">" + esc(formatName(f)) + "</option>").join("") + "</select>";
     } else if (def.kind === "profit") {
       // Optional margin: empty means plain profitable / unprofitable.
       valHtml = '<div class="rule-margin"><span class="muted">by at least</span>' +
@@ -2985,21 +3024,28 @@ window.G = (function () {
       '<div class="toggle"><input type="checkbox" data-r="on"' + (rule.on ? " checked" : "") +
         ' title="Switch this condition off without deleting it"></div>' +
       fieldSel + opSel + valHtml +
-      '<div class="toggle"><button class="small" data-r="del" title="Delete this condition" aria-label="Delete this condition">✕</button></div>';
+      '<div class="toggle"><button class="small" data-r="del" title="Delete this condition" aria-label="Delete this condition">✕</button></div>' +
+      // #538: a pasted pricing-only condition (Profit vs cost) stays, flagged,
+      // in a builder that doesn't offer it, rather than vanishing silently.
+      (def.pricing && !pricing
+        ? '<div class="rule-flag warn">' + "<svg class=ic aria-hidden=true><use href=/icons/sprite.svg#triangle-alert></use></svg>" + " " + esc(def.label) +
+          " is a pricing condition, made for Listings and Card pricing rules. Change or delete it here.</div>"
+        : "");
 
     div.querySelector('[data-r="on"]').onchange = e => { rule.on = e.target.checked; onStructural(); };
     div.querySelector('[data-r="field"]').onchange = e => {
       rule.field = e.target.value;
       const newOps = opsFor(rule.field).map(o => o.op);
       if (!newOps.includes(rule.op)) rule.op = newOps[0];
-      rule.value = fieldDef(rule.field).kind === "colors" ? [] : "";
+      const kind = fieldDef(rule.field).kind;
+      rule.value = kind === "colors" ? [] : kind === "legal" ? "commander" : "";
       if (fieldDef(rule.field).kind === "profit") rule.unit = "usd"; else delete rule.unit;
       onStructural();
     };
     div.querySelector('[data-r="op"]').onchange = e => { rule.op = e.target.value; onStructural(); };
     div.querySelector('[data-r="del"]').onclick = () => onDelete();
     const valInput = div.querySelector('[data-r="value"]');
-    if (valInput) valInput.oninput = () => { rule.value = valInput.value; onLight(); };
+    if (valInput) valInput.oninput = valInput.onchange = () => { rule.value = valInput.value; onLight(); };
     const unitSel = div.querySelector('[data-r="unit"]');
     if (unitSel) unitSel.onchange = () => { rule.unit = unitSel.value; onLight(); };
     div.querySelectorAll("[data-color]").forEach(cb => {
@@ -3043,6 +3089,124 @@ window.G = (function () {
       "</div>";
   }
 
+  /* ---------- Presets and Copy / Paste rule (#538) ----------
+     The owner: building a rule by hand "should be a last resort". Every
+     builder gets a "Start from a preset" pick-list and Copy rule / Paste
+     rule above the rule, and each group a Copy group. A preset or a paste
+     lands as ordinary rows, fully editable afterwards. Presets that use a
+     pricing-only field show only where that field is offered (opts.pricing).
+     The copied rule sits in localStorage (per browser, in try/catch), so it
+     survives a page change: a Putaway rule pastes into Listings and back. */
+  const presetCond = (field, op, value) => ({ on: true, field, op, value: value == null ? "" : value });
+  const presetBox = (conditions, combinator) => ({ combinator: combinator || "ALL", not: false, conditions, groups: [] });
+  const RULE_PRESETS = [
+    { group: "Commander", id: "commander", label: "Commander-eligible", box: () => presetBox([presetCond("commander", "isTrue")]) },
+    { group: "Commander", id: "not-commander", label: "Not commander-eligible", box: () => presetBox([presetCond("commander", "isFalse")]) },
+    { group: "Commander", id: "partner", label: "Partner & Background commanders", box: () => presetBox([presetCond("partner", "isTrue")]) },
+    { group: "Commander", id: "legal-commander", label: "Legal in Commander", box: () => presetBox([presetCond("legal", "legal", "commander")]) },
+    { group: "Commander", id: "banned-commander", label: "Banned in Commander", box: () => presetBox([presetCond("legal", "banned", "commander")]) },
+    { group: "Price and rarity", id: "bulk", label: "Bulk: commons & uncommons under $0.25",
+      box: () => presetBox([presetCond("rarity", "anyOf", "common, uncommon"), presetCond("price", "lte", "0.24")]) },
+    { group: "Price and rarity", id: "rares-5", label: "Rares & mythics at least $5",
+      box: () => presetBox([presetCond("rarity", "anyOf", "rare, mythic"), presetCond("price", "gte", "5")]) },
+    { group: "Price and rarity", id: "reserved", label: "Reserved list", box: () => presetBox([presetCond("reserved", "isTrue")]) },
+    { group: "Price and rarity", id: "unprofitable", label: "Unprofitable vs cost", pricing: true,
+      box: () => presetBox([presetCond("profit", "unprofitable")]) },
+    { group: "Card kind", id: "basic-lands", label: "Basic lands",
+      box: () => presetBox([presetCond("supertype", "anyOf", "basic"), presetCond("type", "anyOf", "land")]) },
+    { group: "Card kind", id: "nonbasic-lands", label: "Non-basic lands",
+      box: () => presetBox([presetCond("type", "anyOf", "land"), presetCond("supertype", "noneOf", "basic")]) },
+    { group: "Card kind", id: "tokens", label: "Tokens & emblems",
+      box: () => presetBox([presetCond("type", "anyOf", "token, emblem"), presetCond("setType", "is", "token")], "ANY") },
+    { group: "Colors", id: "mono", label: "Mono-colored", box: () => presetBox([presetCond("identityCount", "eq", "1")]) },
+    { group: "Colors", id: "multicolor", label: "Multicolor (2+ identity colors)", box: () => presetBox([presetCond("identityCount", "gte", "2")]) },
+    { group: "Colors", id: "colorless", label: "Colorless", box: () => presetBox([presetCond("identityCount", "eq", "0")]) },
+    { group: "Printing", id: "foils", label: "Foils (foil or etched)", box: () => presetBox([presetCond("finish", "anyOf", "foil, etched")]) },
+    { group: "Printing", id: "non-english", label: "Non-English", box: () => presetBox([presetCond("language", "isNot", "en")]) }
+  ];
+  const rulePresets = opts => RULE_PRESETS.filter(p => !p.pricing || (opts && opts.pricing));
+
+  const RULE_CLIP_KEY = "grimoire.ruleClipboard";
+  // `what` is "rule" (a whole rule) or "group" (one group box).
+  function copyCriteria(box, what) {
+    try {
+      localStorage.setItem(RULE_CLIP_KEY, JSON.stringify({ v: 1, what: what === "group" ? "group" : "rule", box: normalizeCriteriaBox(box) }));
+      return true;
+    } catch (e) { return false; }
+  }
+  function readCriteriaClipboard() {
+    try {
+      const c = JSON.parse(localStorage.getItem(RULE_CLIP_KEY) || "null");
+      return c && c.box && typeof c.box === "object" ? { what: c.what === "group" ? "group" : "rule", box: normalizeCriteriaBox(c.box) } : null;
+    } catch (e) { return null; }
+  }
+  const boxHasAny = b => !!(b && ((b.conditions || []).length || (b.groups || []).length));
+
+  /* Put `incoming` into `box` (in place: callers hold the object): replace
+     what's there, or add it as a new group. `how` is "replace" or "group";
+     every condition gets a fresh id either way. */
+  function placeCriteria(box, incoming, how) {
+    const b = cloneCriteriaBox(incoming);
+    if (how === "group") { box.groups.push(b); return; }
+    box.combinator = b.combinator; box.not = b.not; box.conditions = b.conditions; box.groups = b.groups;
+  }
+  /* An empty rule just takes it; one with conditions asks first: Replace,
+     or Add as a group. Resolves whether anything changed. */
+  async function offerCriteria(box, incoming, name) {
+    if (!boxHasAny(box)) { placeCriteria(box, incoming, "replace"); return true; }
+    const ans = await window.UI.confirmDialog(
+      "This rule already has conditions. Replace them with " + name + ", or add " + name +
+      " as a new group beside them (it then counts as one more condition under this rule's ALL / ANY)?",
+      { title: "Replace or add?", okLabel: "Replace", altLabel: "Add as a group" });
+    if (!ans) return false;
+    placeCriteria(box, incoming, ans === "alt" ? "group" : "replace");
+    return true;
+  }
+
+  // The row above a builder: preset pick-list, Copy rule, Paste rule.
+  function criteriaToolsEl(box, structural, opts) {
+    const wrap = document.createElement("div");
+    wrap.className = "crit-tools";
+    const groups = [];
+    for (const p of rulePresets(opts)) {
+      let g = groups.find(x => x.name === p.group);
+      if (!g) groups.push(g = { name: p.group, items: [] });
+      g.items.push(p);
+    }
+    wrap.innerHTML =
+      '<select data-ct="preset" aria-label="Start from a preset"><option value="">Start from a preset…</option>' +
+        groups.map(g => '<optgroup label="' + esc(g.name) + '">' + g.items.map(p =>
+          '<option value="' + p.id + '">' + esc(p.label) + "</option>").join("") + "</optgroup>").join("") +
+      "</select>" +
+      '<button type="button" class="small" data-ct="copy"' + (boxHasAny(box) ? "" : " disabled") +
+        ' title="Copy this whole rule, to paste into any rule builder">Copy rule</button>' +
+      // Always enabled: a copy made in another builder on this page (Locations
+      // has two open at once) or on another page must be pasteable without a
+      // redraw here, so the clipboard is read on click (and on hover, for the title).
+      '<button type="button" class="small" data-ct="paste" title="Paste the copied rule or group">Paste rule</button>';
+    const sel = wrap.querySelector('[data-ct="preset"]');
+    sel.onchange = async () => {
+      const p = rulePresets(opts).find(x => x.id === sel.value);
+      sel.value = "";
+      if (p && await offerCriteria(box, p.box(), "the " + p.label + " preset")) structural();
+    };
+    wrap.querySelector('[data-ct="copy"]').onclick = () => {
+      const ok = copyCriteria(box, "rule");
+      if (window.UI) window.UI.toast(ok ? "Rule copied. Paste it into any rule builder." : "Couldn't copy: this browser blocks saving it.", ok ? "ok" : "err");
+    };
+    const pasteBtn = wrap.querySelector('[data-ct="paste"]');
+    pasteBtn.onmouseenter = pasteBtn.onfocus = () => {
+      const c = readCriteriaClipboard();
+      pasteBtn.title = c ? "Paste the copied " + c.what + ": " + criteriaExpressionText(c.box) : "Nothing copied yet: press Copy rule or Copy group first";
+    };
+    pasteBtn.onclick = async () => {
+      const c = readCriteriaClipboard();
+      if (!c) { if (window.UI) window.UI.toast("Nothing copied yet: press Copy rule or Copy group first.", "err"); return; }
+      if (await offerCriteria(box, c.box, "the copied " + c.what)) structural();
+    };
+    return wrap;
+  }
+
   /* Renders a criteria box into `host`: a live "Evaluates as:" preview, then
      the recursive box element below (see renderBoxEl) - a group can itself
      contain groups, to whatever depth the user builds, since the underlying
@@ -3059,6 +3223,7 @@ window.G = (function () {
     const structural = () => { rerender(); notify(); };
 
     host.innerHTML = "";
+    host.appendChild(criteriaToolsEl(box, structural, opts));
 
     const preview = document.createElement("div");
     preview.className = "rule-help";
@@ -3113,6 +3278,17 @@ window.G = (function () {
       }
     }
     if (onDeleteThisGroup) {
+      // #538: copy just this group, to paste into any rule builder.
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "small ghost";
+      copyBtn.textContent = "Copy group";
+      copyBtn.title = "Copy this group, to paste into any rule builder";
+      copyBtn.onclick = () => {
+        const ok = copyCriteria(box, "group");
+        if (window.UI) window.UI.toast(ok ? "Group copied. Paste it into any rule builder." : "Couldn't copy: this browser blocks saving it.", ok ? "ok" : "err");
+      };
+      barEl.appendChild(copyBtn);
       const delBtn = document.createElement("button");
       delBtn.className = "small ghost";
       delBtn.textContent = "✕ group";
@@ -11627,7 +11803,8 @@ window.G = (function () {
     // putaway
     PUTAWAY_FIELDS, OPS_BY_KIND, fieldDef, opsFor, normalizeRule, newRule,
     matchRule, matchesCriteria, ruleText, criteriaExpressionText, criteriaConditions,
-    normalizeCriteriaBox, newCriteriaBox, conditionRowEl, renderCriteriaBuilder,
+    normalizeCriteriaBox, newCriteriaBox, cloneCriteriaBox, conditionRowEl, renderCriteriaBuilder,
+    RULE_PRESETS, rulePresets, placeCriteria, copyCriteria, readCriteriaClipboard,
     ruleFieldValue, typeParts, normColors, COLOR_LETTERS,
     suggestLocation, putawayPlan, ruleBreakers, stacksMatchingRule, pruneBlankConditions, whatBelongsHere, consolidatePlan, consolidateTarget, candidates, allocatePutaway, binPlan,
     applyPutawayLines, stagingBins, putawaySources, putawayLocationCount,

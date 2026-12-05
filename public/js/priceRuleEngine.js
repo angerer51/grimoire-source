@@ -50,6 +50,55 @@
     return a.length ? Array.from(new Set(a)) : ["C"]; // no colours at all means colourless
   }
 
+  /* ---------- Commander facts (#538) ----------
+     Can this card be a commander, and can it share the command zone? The
+     same test Deck List's format check uses (server/lib/cards.js deckRules()
+     calls these), so a rule and a deck check can never disagree. Read off
+     the front face of the type line, the oracle text and the keywords every
+     stack already carries: nothing new stored. */
+  var PARTNER_KEYWORDS = ["partner", "partner with", "friends forever", "choose a background", "doctor's companion"];
+  function frontTypeLine(typeLine) { return String(typeLine || "").split(" // ")[0]; }
+  function canBeCommander(typeLine, oracle) {
+    var front = frontTypeLine(typeLine);
+    return (/\bLegendary\b/.test(front) && /\bCreature\b/.test(front)) || /can be your commander/i.test(String(oracle || ""));
+  }
+  function canPartner(typeLine, keywords) {
+    var kw = (Array.isArray(keywords) ? keywords : []).map(function (k) { return String(k).toLowerCase(); });
+    return kw.some(function (k) { return PARTNER_KEYWORDS.indexOf(k) >= 0; }) || /\bBackground\b/.test(frontTypeLine(typeLine));
+  }
+
+  /* ---------- Format legality (#80, #538) ----------
+     A printing's `legal` is one character per format in LEGAL_FORMATS order:
+     "l" legal, "n" not legal, "b" banned, "r" restricted, "?" Scryfall didn't
+     say. server/lib/cards.js builds it (legalCode) from this same list, and a
+     stack keeps a copy (core.js META_KEYS; the server's daily row refresh
+     keeps it current). Append-only: reordering or removing a format silently
+     re-labels every code already in cards.ndjson and on every stack. */
+  var LEGAL_FORMATS = ["standard", "pioneer", "modern", "premodern", "legacy", "vintage",
+    "pauper", "commander", "paupercommander", "oathbreaker"];
+  var LEGAL_FORMAT_NAMES = {
+    standard: "Standard", pioneer: "Pioneer", modern: "Modern", premodern: "Premodern",
+    legacy: "Legacy", vintage: "Vintage", pauper: "Pauper", commander: "Commander",
+    paupercommander: "Pauper Commander", oathbreaker: "Oathbreaker"
+  };
+  /* One format's letter from a stack's code, or "" when it isn't known (no
+     code yet, or "?"). */
+  function legalityIn(code, format) {
+    var i = LEGAL_FORMATS.indexOf(String(format || "").toLowerCase());
+    var ch = i >= 0 && typeof code === "string" ? code.charAt(i) : "";
+    return ch === "?" ? "" : ch;
+  }
+
+  /* "Number of colors" counts W, U, B, R and G only, so colorless is 0. */
+  function colorCount(list) {
+    var seen = {};
+    (Array.isArray(list) ? list : []).forEach(function (c) {
+      var u = String(c).toUpperCase();
+      if (u.length === 1 && "WUBRG".indexOf(u) >= 0) seen[u] = true;
+    });
+    return Object.keys(seen).length;
+  }
+
   /* ---------- Field kind ----------
      One source of truth for what kind of comparison each rule field uses.
      The browser's PUTAWAY_FIELDS (public/js/core.js) also carries a label and,
@@ -61,7 +110,9 @@
     subtype: "text", set: "text", setName: "text", setType: "text", oracleTag: "text", name: "text",
     artist: "text", price: "number", cmc: "number", edhrecRank: "number", finish: "enum", language: "enum",
     location: "text", borderColor: "enum", promo: "bool", fullArt: "bool", reserved: "bool",
-    profit: "profit"
+    profit: "profit",
+    // #538
+    commander: "bool", partner: "bool", legal: "legal", identityCount: "number", colorCount: "number"
   };
   function kindOf(key) { return FIELD_KIND[key] || "text"; }
 
@@ -205,6 +256,11 @@
       case "fullArt": return !!card.fullArt;
       case "reserved": return !!card.reserved;
       case "profit": return profitInfo(card, opts);
+      case "commander": return canBeCommander(card.typeLine, card.oracle);
+      case "partner": return canPartner(card.typeLine, card.keywords);
+      case "legal": return typeof card.legal === "string" ? card.legal : "";
+      case "identityCount": return colorCount(card.colorIdentity);
+      case "colorCount": return colorCount(card.colors);
       default: return [];
     }
   }
@@ -223,6 +279,19 @@
 
     if (kind === "bool") return rule.op === "isTrue" ? !!cardVal : !cardVal;
     if (kind === "profit") return matchProfit(cardVal, rule);
+    if (kind === "legal") {
+      // "is legal in" / "is banned in" / "is not legal in" one format. A
+      // restricted card is legal (one copy). A stack whose legality isn't
+      // known (added before stacks kept it, or "?") never matches, either way
+      // round, the same as an unknown number.
+      var fmt = ruleValueList(rule)[0];
+      if (!fmt) return true; // an unfilled rule is not a filter
+      var ch = legalityIn(cardVal, fmt);
+      if (!ch) return false;
+      if (rule.op === "banned") return ch === "b";
+      if (rule.op === "notLegal") return ch !== "l" && ch !== "r";
+      return ch === "l" || ch === "r";
+    }
 
     if (kind === "number") {
       if (cardVal == null) return false; // unknown never satisfies a numeric rule
@@ -490,7 +559,9 @@
 
   return {
     SUPERTYPES: SUPERTYPES, typeParts: typeParts,
-    COLOR_LETTERS: COLOR_LETTERS, normColors: normColors,
+    COLOR_LETTERS: COLOR_LETTERS, normColors: normColors, colorCount: colorCount,
+    PARTNER_KEYWORDS: PARTNER_KEYWORDS, canBeCommander: canBeCommander, canPartner: canPartner,
+    LEGAL_FORMATS: LEGAL_FORMATS, LEGAL_FORMAT_NAMES: LEGAL_FORMAT_NAMES, legalityIn: legalityIn,
     FIELD_KIND: FIELD_KIND, kindOf: kindOf,
     ruleFieldValue: ruleFieldValue, ruleValueList: ruleValueList, matchRule: matchRule,
     profitInfo: profitInfo, listingBelowCost: listingBelowCost,

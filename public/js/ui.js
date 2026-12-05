@@ -4284,6 +4284,20 @@ window.UI = (function () {
         { img: "/img/whats-new-mp-connect-3.webp", w: 746, h: 174,
           alt: "Settings, Integrations tab, Mana Pool: Connected since a date, with Disconnect and Test Mana Pool buttons.",
           text: "Back in Settings it says Connected, and the old token is deleted. To end the connection, press Disconnect here, or remove Grimoire on Mana Pool under Integrations, Connected apps. Either way Grimoire asks you to reconnect before it uses Mana Pool again." }
+      ] },
+    { id: "rule-presets", released: "2026-12-05", audience: "everyone",
+      title: "Rule presets, Copy / Paste rule and Commander conditions",
+      summary: "Every rule builder has ready-made presets, Copy rule / Paste rule, and new conditions: Can be your commander, Can partner / Background, Format legality and Number of colors.",
+      steps: [
+        { img: "/img/whats-new-rule-presets-1.webp", w: 1030, h: 296,
+          alt: "A rule builder with Start from a preset, Copy rule and Paste rule above it, and two conditions: Can be your commander is true, and Format legality is banned in Commander.",
+          text: "Every rule builder (putaway rules, Move by rule, Listings and Card pricing rules) now has Start from a preset above it: Commander-eligible, Bulk commons and uncommons, Basic lands, Foils and more. A preset fills in ordinary conditions you can still change. New conditions too: Can be your commander, Can partner / Background, Format legality and Number of colors." },
+        { img: "/img/whats-new-rule-presets-2.webp", w: 476, h: 197,
+          alt: "A Replace or add? question with Cancel, Add as a group and Replace buttons.",
+          text: "Copy rule copies a whole rule, and Copy group on a group copies just that group. Go to any other rule builder, even on another page, and press Paste rule. If that rule already has conditions, choose Replace, or Add as a group to keep them." },
+        { img: "/img/whats-new-rule-presets-3.webp", w: 1030, h: 509,
+          alt: "The rule with the pasted conditions added as a new group under the first two, with Copy group and a delete button on the group's bar.",
+          text: "Add as a group puts the copied conditions in a group of their own, which counts as one more condition. Presets ask the same question when the rule isn't empty." }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */

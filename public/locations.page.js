@@ -252,20 +252,8 @@
     }
   }
 
-  // Fresh ids for every leaf condition, so the duplicate's rows are not
-  // literally the same objects (and datalist ids like "opts_<id>") as the
-  // original - structure (combinator/not/groups) is preserved as-is.
-  function cloneCriteriaBox(box) {
-    const b = G.normalizeCriteriaBox(box);
-    return {
-      combinator: b.combinator, not: b.not,
-      conditions: b.conditions.map(r => Object.assign({}, r, { id: G.uid() })),
-      groups: b.groups.map(g => ({
-        combinator: g.combinator, not: g.not,
-        conditions: g.conditions.map(r => Object.assign({}, r, { id: G.uid() }))
-      }))
-    };
-  }
+  // Fresh ids for every leaf condition, groups inside groups included (core.js).
+  const cloneCriteriaBox = G.cloneCriteriaBox;
 
   function duplicate(l) {
     let name = l.name + " (copy)";

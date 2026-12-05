@@ -172,6 +172,16 @@
         <li>When several locations match equally, <b>Priority</b> decides.</li>
         <li>Text fields such as <b>Set code</b> offer <b>is</b>, <b>contains</b> and <b>starts with</b> (and their opposites). <code>Set code starts with b</code> matches BLB, BRO, BIG and so on. Separate several values with commas to match any of them.</li>
       </ul>
+      <h3 id="rule-builder-tools">Presets, Copy / Paste and Commander conditions</h3>
+      <p>These work the same in every rule builder: putaway rules, <b>Move by rule</b>, and the rules on <a href="#selling">Listings</a> (Rules tab and Card pricing tab).</p>
+      <ul class="deflist">
+        <li><b>Start from a preset</b>: fills the rule with ready-made conditions, such as <i>Commander-eligible</i>, <i>Legal in Commander</i>, <i>Bulk: commons &amp; uncommons under $0.25</i>, <i>Rares &amp; mythics at least $5</i>, <i>Reserved list</i>, <i>Basic lands</i>, <i>Tokens &amp; emblems</i>, <i>Mono-colored</i>, <i>Multicolor</i>, <i>Foils</i> or <i>Non-English</i>. They're ordinary conditions afterwards, so change them as you like. <i>Unprofitable vs cost</i> is offered on Listings only. If the rule already has conditions, you choose <b>Replace</b> or <b>Add as a group</b>.</li>
+        <li><b>Copy rule</b> copies the whole rule; <b>Copy group</b> on a group's bar copies just that group. <b>Paste rule</b> puts it into any rule builder, on this page or another, in this browser. On a rule that already has conditions it asks: <b>Replace</b> them, or <b>Add as a group</b> beside them (the group then counts as one more condition under the rule's ALL / ANY). A pasted <b>Profit vs cost</b> condition stays, marked, where it isn't offered, so you can change or delete it.</li>
+        <li><b>Can be your commander</b>: a legendary creature (front face), or a card that says it can be your commander. The same test <a href="#deck-list">Deck List</a> uses.</li>
+        <li><b>Can partner / Background</b>: Partner, Partner with, Friends forever, Choose a Background, Doctor's companion, or a Background itself.</li>
+        <li><b>Format legality</b>: <i>is legal in</i>, <i>is banned in</i> or <i>is not legal in</i> one format (Commander, Modern, Pauper and so on). Restricted counts as legal. Grimoire copies each card's legality onto your stacks and refreshes it daily; a stack it hasn't reached yet matches neither way (<b>Refresh prices &amp; data</b> on Inventory fills it in at once).</li>
+        <li><b>Number of identity colors</b> and <b>Number of card colors</b>: how many of white, blue, black, red and green, so colorless is 0. Use <i>is at least 2</i> for multicolor.</li>
+      </ul>
       <h3>Moving cards out of a location</h3>
       <p>In <i>Edit &amp; rules</i>, the move box at the bottom has <b>Everything</b> and <b>By rule</b>. <b>By rule</b> uses the same condition builder, with its own rule that isn't saved to the location. It shows how many cards match, then <b>Move matching</b> moves just those stacks to the destination you pick. It can't run with an empty rule, leaves sealed stock where it is, and <b>Undo</b> puts the cards back.</p>
       <p class="doc-backtop"><a href="#top">↑ Back to top</a></p>
@@ -833,6 +843,15 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.05-01</span><span class="ce-date">Dec 5, 2026</span></div>
+      <ul>
+        <li>New: every rule builder (putaway rules, <b>Move by rule</b>, and the <b>Listings</b> and <b>Card pricing</b> rules) has <b>Start from a preset</b>, with ready-made rules such as Commander-eligible, Bulk commons &amp; uncommons, Basic lands and Foils.</li>
+        <li>New: <b>Copy rule</b> and <b>Copy group</b>, then <b>Paste rule</b> into any other rule builder, even on another page. Paste asks whether to replace what's there or add it as a new group.</li>
+        <li>New: rule conditions <b>Can be your commander</b>, <b>Can partner / Background</b>, <b>Format legality</b> (legal, banned or not legal in a format) and <b>Number of colors</b>.</li>
+        <li>Fixed: a group added inside another group in a rule was lost when the rule was saved.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.04-01</span><span class="ce-date">Dec 4, 2026</span></div>
       <ul>
