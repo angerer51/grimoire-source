@@ -526,6 +526,7 @@
       (s.receiving ? " On " + esc(s.receiving) + ", held until it closes." : "") + "</p>" +
       (dest ? '<div><div class="rf-eyebrow">' + (pw.toId && pw.toId !== s.toId ? "You chose" : "Put them in") + '</div><div class="rf-bin">' + esc(G.locName(dest)) + "</div></div>"
         : '<div class="rf-msg warn">' + (s.kind === "sealed" ? "This product isn't anywhere else yet" : "No Putaway rule takes this card") + ". Scan the bin it goes in, or choose one.</div>") +
+      (dest && s.kind !== "sealed" && G.rfBinSorted(dest) ? RF.spotButton("put", s.id, dest, n) : "") +
       msgBox(pw.msg) +
       '<div class="rf-msg bad" id="rfScanMsg" role="alert" hidden></div>' +
       RF.scanBlock(dest ? (required ? "Scan the bin label" : "Or scan the bin label") : "Scan the bin it goes in") +

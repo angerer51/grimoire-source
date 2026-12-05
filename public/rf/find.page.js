@@ -48,6 +48,7 @@
       '<div class="rf-row-sub">' + esc(printing(s)) + "</div>" +
       '<div class="rf-chips" style="margin:4px 0">' + cardChips(s) + "</div>" + lines.join("") + "</div>" +
       (s.onShelf > 0 ? '<button class="rf-btn gold" data-act="startMove" data-id="' + esc(s.id) + '">' + icon("arrow-right") + " Move</button>" : "") +
+      (s.sorted ? RF.spotButton("here", s.id) : "") +
       (!byBin ? '<a class="rf-btn" href="' + esc(RF.hashOf("find", "card", s.printing)) + '">Where else</a>' : "") +
       "</div>";
   }

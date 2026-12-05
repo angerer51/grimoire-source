@@ -26,7 +26,7 @@ test("empty location: the first card goes at #1 and starts a new section", () =>
   assert.equal(p.next, null);
   assert.equal(p.section.isNew, true);
   assert.equal(G.placementNeighbourText(p), "first card in here");
-  assert.equal(G.placementSectionText(p), "new ELD section at #1–3");
+  assert.equal(G.placementSectionText(p), "new ELD section: exactly cards #1–#3");
   deq(p.sections(), [{ label: "ELD", from: 1, to: 3, cards: 3 }]);
 });
 
@@ -47,7 +47,7 @@ test("before the first, after the last, and between two", () => {
   assert.equal(G.placementNeighbourText(mid), "after Bolt · ELD #10");
   deq(mid.next, { name: "Shock", set: "ELD", collector: "30" });
   deq(mid.section, { label: "ELD", from: 1, to: 4, isNew: false }, "the section counts these copies too");
-  assert.equal(G.placementSectionText(mid), "ELD section: cards 1–4, this one about #3");
+  assert.equal(G.placementSectionText(mid), "ELD section: cards 1–4. Exactly card #3");
 });
 
 test("a tie with an identical card already there goes right after it", () => {
@@ -86,7 +86,7 @@ test("the owner's example: 233 cards before ELD, 50 ELD already there", () => {
   assert.equal(p.from, 233 + 17 + 1, "after ELD #2..#34 (17 cards)");
   assert.equal(p.cap, 1000, "the card limit rides along for the picture");
   assert.equal(p.total, 314);
-  assert.equal(G.placementSectionText(p), "ELD section: cards 234–284, this one about #251");
+  assert.equal(G.placementSectionText(p), "ELD section: cards 234–284. Exactly card #251");
   assert.equal(layoutOf(G, rows).place(card("ELD", 35)).cap, null, "no limit set");
 });
 
@@ -105,9 +105,9 @@ test("binder page maths: page size per binder, default 9; each side of a sheet i
   for (let i = 1; i <= 50; i++) rows.push(card("ELD", i * 2));
   const p = G.buildLayout(G.newLocation({ id: "b", type: "Binder", sortMethod: SET_COLL }), rows).place(card("ELD", 35));
   assert.equal(p.perPage, 9);
-  assert.equal(G.placementSectionText(p), "ELD section: pages 26–32, this one about page 28, pocket 8");
+  assert.equal(G.placementSectionText(p), "ELD section: pages 26–32. Exactly page 28, pocket 8");
   const q = G.buildLayout(G.newLocation({ id: "b", type: "Binder", sortMethod: SET_COLL }), []).place(card("ELD", 1, 3), 3);
-  assert.equal(G.placementSectionText(q), "new ELD section, page 1, pocket 1–3");
+  assert.equal(G.placementSectionText(q), "new ELD section: exactly page 1, pocket 1–3");
 });
 
 test("cardsPerPage is kept on save/load, dropped when invalid; older locations have none", () => {
@@ -297,4 +297,89 @@ test("stacksMatchingRule ignores blank conditions: a fresh 'starts with' rule an
   const emptyGroup = G.newCriteriaBox();
   emptyGroup.groups.push({ combinator: "ANY", not: false, conditions: [cond([])], groups: [] });
   assert.equal(G.stacksMatchingRule("box", emptyGroup).length, 0, "a group with only blanks drops out");
+});
+
+/* Exact spot vs range (#536). */
+const withId = (c, id) => Object.assign(c, { scryfallId: id });
+test("set + collector pins a card: exact, and other conditions of it don't make it a range", () => {
+  const G = freshCore();
+  const a = withId(card("ELD", 10, 2, "Bolt"), "p-bolt"), a2 = withId(card("ELD", 10, 1, "Bolt"), "p-bolt");
+  const rows = [a, a2, withId(card("ELD", 30, 1, "Shock"), "p-shock")];
+  const lay = layoutOf(G, rows);
+  const here = lay.locate(a);
+  assert.equal(here.exact, true);
+  assert.equal(G.placementExactText(here), "Exactly cards #1–#2");
+  assert.equal(lay.place(withId(card("ELD", 10, 1, "Bolt"), "p-bolt")).exact, true, "same printing tied: still exact");
+  assert.equal(lay.place(withId(card("ELD", 20, 1, "Opt"), "p-opt")).exact, true);
+});
+
+test("color-only sort: a card could be anywhere among the other printings of its color", () => {
+  const G = freshCore();
+  const red = n => withId(Object.assign(card("ELD", n, 1, "R" + n), { colors: ["R"] }), "id" + n);
+  const blue = Object.assign(card("ELD", 99, 1, "Blue"), { colors: ["U"] });
+  const rows = [blue, red(1), red(2), red(3)];
+  const lay = G.buildLayout(box(G, { sortMethod: [{ field: "color", dir: "asc" }] }), rows);
+  const p = lay.locate(rows[2]);
+  assert.equal(p.exact, false);
+  assert.equal(p.rangeFrom, 2);
+  assert.equal(p.rangeTo, 4);
+  assert.equal(G.placementExactText(p), "Somewhere in cards #2–#4");
+  assert.match(G.placementRangeReason(p), /Sorted only by color/);
+  assert.equal(lay.locate(blue).exact, true, "the only blue card is pinned");
+});
+
+test("set then name: printings of one name in one set tie, so it is a range", () => {
+  const G = freshCore();
+  const l = (n, id) => withId(card("ELD", n, 1, "Island"), id);
+  const rows = [l(1, "i1"), l(2, "i2"), withId(card("ELD", 3, 1, "Opt"), "o")];
+  const lay = G.buildLayout(box(G, { sortMethod: [{ field: "set", dir: "asc" }, { field: "name", dir: "asc" }] }), rows);
+  assert.equal(lay.locate(rows[0]).exact, false);
+  assert.equal(lay.locate(rows[2]).exact, true);
+  const put = lay.place(l(5, "i5"));
+  assert.equal(put.exact, false);
+  assert.equal(put.rangeFrom, 1);
+  assert.equal(put.rangeTo, 3);
+});
+
+test("place into a tie run: pending cards of another printing make it a range", () => {
+  const G = freshCore();
+  const colorOnly = [{ field: "color", dir: "asc" }];
+  const lay = G.buildLayout(box(G, { sortMethod: colorOnly }), []);
+  const r = (n, id) => withId(Object.assign(card("ELD", n, 1, "R" + n), { colors: ["R"] }), id);
+  assert.equal(lay.place(r(1, "a")).exact, true, "alone");
+  assert.equal(lay.place(r(1, "a")).exact, true, "same printing again");
+  const third = lay.place(r(2, "b"));
+  assert.equal(third.exact, false, "a different printing is already tied");
+  assert.equal(third.rangeFrom, 1);
+  assert.equal(third.rangeTo, 3);
+});
+
+test("binder: a range reads in pages", () => {
+  const G = freshCore();
+  const rows = [];
+  for (let i = 1; i <= 20; i++) rows.push(withId(Object.assign(card("ELD", i, 1, "C" + i), { colors: ["G"] }), "c" + i));
+  const lay = G.buildLayout(G.newLocation({ id: "b", type: "Binder", sortMethod: [{ field: "color", dir: "asc" }] }), rows);
+  const p = lay.locate(rows[3]);
+  assert.equal(p.exact, false);
+  assert.equal(G.placementExactText(p), "Somewhere in pages 1–3");
+});
+
+test("exact/range stays fast on 70k stacks", () => {
+  const G = freshCore();
+  const rows = [];
+  for (let i = 0; i < 70000; i++) rows.push(withId(Object.assign(card("S" + (i % 50), i, 1, "N" + i), { colors: ["R"] }), "id" + i));
+  const t0 = Date.now();
+  const lay = G.buildLayout(box(G, { sortMethod: [{ field: "color", dir: "asc" }] }), rows);
+  for (let i = 0; i < 2000; i++) { lay.locate(rows[i * 30]); lay.place(rows[i]); }
+  assert.ok(Date.now() - t0 < 5000, "took " + (Date.now() - t0) + "ms");
+});
+
+test("another language of the same set + number is the same printing: still an exact spot (#536)", () => {
+  const G = freshCore();
+  const en = withId(card("ELD", 10, 2, "Bolt"), "scry-en"), ja = Object.assign(withId(card("ELD", 10, 1, "Bolt"), "scry-ja"), { lang: "ja" });
+  const lay = layoutOf(G, [en, ja]);
+  assert.equal(lay.locate(en).exact, true);
+  assert.equal(lay.locate(ja).exact, true);
+  assert.equal(lay.place(withId(card("ELD", 10, 1, "Bolt"), "scry-de")).exact, true);
+  assert.equal(lay.place(withId(card("ELD", 11, 1, "Opt"), "scry-opt")).exact, true);
 });

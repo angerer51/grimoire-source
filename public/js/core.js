@@ -728,6 +728,12 @@ window.G = (function () {
     return { page: Math.ceil(n / per), pocket: ((n - 1) % per) + 1 };
   }
 
+  // A printing, for "is this tie across printings?": the Scryfall id, else set + number + name.
+  const layoutPrintingOf = r => {
+    const set = String(r.set == null ? "" : r.set).toLowerCase(), num = String(r.collector == null ? "" : r.collector).trim().toLowerCase();
+    // Other languages carry their own Scryfall ids, so a printing here is set + number (name only when there's no number).
+    return num ? set + "|" + num : set + "||" + String(r.name || "").toLowerCase();
+  };
   const COLOR_WORDS = ["White", "Blue", "Black", "Red", "Green"];
   // What a level-1 section is called on the picture: "ELD", "Red", "Rare".
   function sectionLabel(fieldId, key, rec) {
@@ -787,8 +793,17 @@ window.G = (function () {
     const c = locSortComparator(loc.sortMethod);
     if (!c) return null;
     const cmp0 = (a, b) => c.compareKeys([a[0]], [b[0]]);
-    const base = rows.map((rec, i) => ({ rec, i, k: c.keyOf(rec), q: Math.max(0, Number(rec.quantity) || 0) }));
+    const base = rows.map((rec, i) => ({ rec, i, k: c.keyOf(rec), q: Math.max(0, Number(rec.quantity) || 0), pr: layoutPrintingOf(rec), tie: null }));
     base.sort((a, b) => c.compareKeys(a.k, b.k) || a.i - b.i);
+    // Exact vs range (#536): each run of stacks whose FULL key ties shares one
+    // { pr, mixed } record, worked out once here, so a lookup is a binary search.
+    for (let i = 0; i < base.length; i++) {
+      const prevE = i > 0 ? base[i - 1] : null;
+      if (prevE && c.compareKeys(prevE.k, base[i].k) === 0) {
+        base[i].tie = prevE.tie;
+        if (prevE.tie.pr !== base[i].pr) prevE.tie.mixed = true;
+      } else base[i].tie = { pr: base[i].pr, mixed: false };
+    }
     const cum = [0];
     for (const e of base) cum.push(cum[cum.length - 1] + e.q);
     let indexById = null;
@@ -852,7 +867,7 @@ window.G = (function () {
     const cap = loc.maxCards == null ? null : Number(loc.maxCards);
     // sections(): the level-1 sections as this placement saw them, for the picture.
     const shape = o => {
-      const out = Object.assign({ locationId: loc.id, name: loc.name, type: loc.type, cap, perPage }, o);
+      const out = Object.assign({ locationId: loc.id, name: loc.name, type: loc.type, cap, perPage, levels: c.levels }, o);
       out.sections = () => sectionsAt(out.seq);
       return out;
     };
@@ -872,7 +887,16 @@ window.G = (function () {
       const bL0 = bound(base, k, cmp0, false), bU0 = bound(base, k, cmp0, true);
       const pL0 = pBound(k, cmp0, false), pU0 = pBound(k, cmp0, true);
       const pFrom = pQ(pL0), pTo = pQ(pU0);
+      // Is a card of another printing tied with this one, in the bin or already placed?
+      const myPr = layoutPrintingOf(rec);
+      const bL = bound(base, k, c.compareKeys, false), pL = pBound(k, c.compareKeys, false);
+      const baseTie = bL < bU ? base[bL].tie : null;
+      const pendTied = pL.b !== pU.b || pL.i !== pU.i;
+      const pendAnchor = pendTied ? pAt(pL) : null;
+      const mixed = !!((baseTie && (baseTie.mixed || baseTie.pr !== myPr)) || (pendAnchor && (pendAnchor.tie.mixed || pendAnchor.tie.pr !== myPr)));
       const out = shape({
+        exact: !mixed,
+        rangeFrom: cum[bL] + pQ(pL) + 1, rangeTo: cum[bU] + pQ(pU) + q,
         mode: "put", seq,
         total: cum[base.length] + pendingTotal + q,
         from: before + 1, to: before + q,
@@ -884,7 +908,10 @@ window.G = (function () {
           isNew: bL0 === bU0 && pFrom === pTo
         }
       });
-      pInsert(pU, { rec, k, q, seq });
+      const ent = { rec, k, q, seq, tie: null };
+      if (pendAnchor) { ent.tie = pendAnchor.tie; if (pendAnchor.tie.pr !== myPr) pendAnchor.tie.mixed = true; }
+      else ent.tie = { pr: myPr, mixed: false };
+      pInsert(pU, ent);
       return out;
     }
 
@@ -894,8 +921,10 @@ window.G = (function () {
       if (j == null) return null;
       const e = base[j];
       const bL0 = bound(base, e.k, cmp0, false), bU0 = bound(base, e.k, cmp0, true);
+      const bL = bound(base, e.k, c.compareKeys, false), bU = bound(base, e.k, c.compareKeys, true);
       return shape({
         mode: "here", seq: -1,
+        exact: !e.tie.mixed, rangeFrom: cum[bL] + 1, rangeTo: cum[bU],
         total: cum[base.length],
         from: cum[j] + 1, to: cum[j] + Math.max(1, e.q),
         prev: neighbourOf(j > 0 ? base[j - 1].rec : null), next: neighbourOf(base[j + 1] ? base[j + 1].rec : null),
@@ -933,22 +962,44 @@ window.G = (function () {
     if (!p.next) return "at the end, after " + neighbourText(p.prev);
     return "after " + neighbourText(p.prev);
   }
-  // "ELD section: cards 234–284, this one about #251", or pages for a binder.
+  /* Exact vs range (#536). placement.exact: nothing of another printing shares
+     this card's full sort key, so the spot is where it says. Otherwise the card
+     could be anywhere in rangeFrom..rangeTo (the tied run). */
+  function placementRangeReason(p) {
+    const lv = (p && p.levels) || [];
+    if (!lv.length) return "";
+    const names = lv.map(l => (LOC_SORT_FIELD_BY_ID.get(l.field) || { short: l.field }).short.toLowerCase());
+    return "Sorted only by " + names.join(", then ") + ", so cards that tie on that can sit in any order.";
+  }
+  // The spot itself in words: "card #142", "page 16, pocket 7", or a range of them.
+  function placementSpotWords(p) {
+    if (!p) return "";
+    const exact = p.exact !== false;
+    const a = exact ? p.from : p.rangeFrom, b = exact ? p.to : p.rangeTo;
+    if (p.perPage) {
+      const x = binderSpot(a, p.perPage), y = binderSpot(b, p.perPage);
+      if (x.page === y.page) return "page " + x.page + ", pocket " + x.pocket + (b > a ? "–" + y.pocket : "");
+      return exact ? "page " + x.page + ", pocket " + x.pocket + " to page " + y.page + ", pocket " + y.pocket
+        : "pages " + x.page + "–" + y.page;
+    }
+    return b > a ? "cards #" + a + "–#" + b : "card #" + a;
+  }
+  // "Exactly card #142" or "Somewhere in cards #120–#180".
+  function placementExactText(p) {
+    if (!p) return "";
+    return p.exact !== false ? "Exactly " + placementSpotWords(p) : "Somewhere in " + placementSpotWords(p);
+  }
+  // "ELD section: cards 234–284. Exactly card #251."
   function placementSectionText(p) {
     if (!p) return "";
-    const s = p.section, n = p.to - p.from + 1;
-    const one = n === 1 ? "this one" : "these " + n;
+    const s = p.section;
+    const head = placementExactText(p);
+    if (s.isNew) return "new " + s.label + " section: " + head.charAt(0).toLowerCase() + head.slice(1);
     if (p.perPage) {
-      const a = binderSpot(p.from, p.perPage), b = binderSpot(p.to, p.perPage);
       const sa = binderSpot(s.from, p.perPage).page, sb = binderSpot(s.to, p.perPage).page;
-      const where = a.page === b.page ? "page " + a.page + ", pocket " + a.pocket + (n > 1 ? "–" + b.pocket : "")
-        : "pages " + a.page + "–" + b.page;
-      if (s.isNew) return "new " + s.label + " section, " + where;
-      return s.label + " section: " + (sa === sb ? "page " + sa : "pages " + sa + "–" + sb) + ", " + one + " about " + where;
+      return s.label + " section: " + (sa === sb ? "page " + sa : "pages " + sa + "–" + sb) + ". " + head;
     }
-    const where = "#" + p.from + (n > 1 ? "–" + p.to : "");
-    if (s.isNew) return "new " + s.label + " section at " + where;
-    return s.label + " section: cards " + s.from + "–" + s.to + ", " + one + " about " + where;
+    return s.label + " section: cards " + s.from + "–" + s.to + ". " + head;
   }
 
   /* ============================== Event bus ============================== */
@@ -9942,7 +9993,7 @@ window.G = (function () {
       const held = plan.heldRow.get(id) || 0;
       const need = Math.max(0, r.qty - held);
       rows.push(Object.assign(rfCardFields(r.line, rec), {
-        id, key: r.key, recordId: r.recordId, locationId: r.locationId, bin: locName(r.locationId),
+        id, key: r.key, recordId: r.recordId, locationId: r.locationId, bin: locName(r.locationId), sorted: !!rec && rfBinSorted(r.locationId),
         tick: pullTickKey(r.key, "pull", r.locationId),
         qty: r.qty, held, need, picked: need === 0,
         // What should still be in the bin: copies in anyone's hands have left it.
@@ -10153,11 +10204,13 @@ window.G = (function () {
      out and tote copies are in a picker's hands (owner, 2026-11-01). Copies set
      aside for a ticket but not yet pulled are on the shelf and move freely: the
      walk is worked out fresh from stock, so it sends the picker to the new bin. */
+  // Does this bin have a sort method? Then "Where in the bin" has something to say (#536).
+  const rfBinSorted = locationId => { const l = locById(locationId); return !!(l && l.sortMethod && locSortComparator(l.sortMethod)); };
   const rfPrintingKey = r => String(r.set || "").toLowerCase() + "|" + normNum(r.collector);
   function rfStackView(r, totes) {
     const t = totes.get(r.id) || { qty: 0, by: [] };
     return Object.assign(rfCardFields(r, r), {
-      id: r.id, locationId: r.locationId, bin: locName(r.locationId), printing: rfPrintingKey(r),
+      id: r.id, locationId: r.locationId, bin: locName(r.locationId), printing: rfPrintingKey(r), sorted: rfBinSorted(r.locationId),
       book: r.quantity, onShelf: shelfQty(r, totes), lent: lentQty(r),
       inTote: t.qty, toteWords: t.qty ? toteHeld(t) : "",
       // On an open receipt (#388): it moves, but nobody can pick it yet.
@@ -10892,6 +10945,7 @@ window.G = (function () {
       const pick = line.picks.find(p => p.locationId !== trayId) || null;
       stops.push(Object.assign(rfStackView(r, totes), {
         kind: "card", held: !!r.held, toId: pick ? pick.locationId : null, toName: pick ? pick.name : "",
+        toSorted: !!pick && rfBinSorted(pick.locationId),
         take: pick ? Math.min(pick.take, movable) : movable, movable
       }));
     }
@@ -10911,6 +10965,32 @@ window.G = (function () {
   function rfPutawayStop(trayId, stackId) {
     const t = rfPutawayStops(trayId);
     return t ? t.stops.find(s => s.id === stackId) || null : null;
+  }
+  /* "Where in the bin" for the floor (#536): where a stack sits ("here": its stack
+     id) or where copies would go ("put": the stack, the bin, how many), as
+     Exact spot or Range, in the desk's own words (placement text above). Named
+     fields only. No prices: a bin sorted by price has a money value for a
+     section label, so the section line is left out of this view. */
+  function rfSpot(mode, stackId, toId, take) {
+    const rec = state.cards.find(x => x.id === stackId);
+    if (!rec) return null;
+    const binId = mode === "put" ? toId : rec.locationId;
+    const lay = rfBinSorted(binId) ? locationLayouts().get(binId) : null;
+    if (!lay) return null;
+    const p = mode === "put" ? lay.place(rec, Math.max(1, Number(take) || 1)) : lay.locate(rec);
+    if (!p) return null;
+    const exact = p.exact !== false;
+    const priceFirst = p.levels[0].field === "price";
+    const pr = Object.assign(rfCardFields(rec, rec), {});
+    return {
+      mode, bin: p.name, name: pr.name, set: pr.set, collector: pr.collector, finish: pr.finish, lang: pr.lang, condition: pr.condition,
+      copies: p.to - p.from + 1, total: p.total, binder: !!p.perPage,
+      exact, spot: placementExactText(p), spotWords: placementSpotWords(p),
+      reason: exact ? "" : "This bin's sort doesn't separate these cards, so they can sit in any order.",
+      section: priceFirst ? "" : p.section.isNew ? "New " + p.section.label + " section" : placementSectionText(p).split(". ")[0],
+      // Neighbours only mean something for an exact spot; in a range the order inside it is open.
+      around: exact ? placementNeighbourText(p).replace(/^./, c => c.toUpperCase()) : ""
+    };
   }
   // Part of a sealed row to another bin: the cost slice and the hold go with it.
   function moveSealedCopies(rec, destId, n, why) {
@@ -11774,7 +11854,7 @@ window.G = (function () {
     // locations
     locById, locName, locType, normalizeWalkSeq, sortedLocations, locStats, moveOverCapacity, findOrCreateLocation, newLocation, createLocation, adoptState, idKey,
     LOC_SORT_FIELDS, LOC_SORT_PRESETS, LOC_SORT_MAX_LEVELS, normalizeSortMethod, locSortPresetOf, locSortSummary, locSortComparator, sortInLocationOrder,
-    BINDER_TYPES, DEFAULT_PAGE_SIZE, isBinderType, binderPageSize, binderSpot, normalizePageSize, locationLayouts, buildLayout, placementNeighbourText, placementSectionText,
+    BINDER_TYPES, DEFAULT_PAGE_SIZE, isBinderType, binderPageSize, binderSpot, normalizePageSize, locationLayouts, buildLayout, placementNeighbourText, placementSectionText, placementExactText, placementSpotWords, placementRangeReason,
 
     // cards
     cards: cardsApi, lookupCard, priceOf, shapeForRuleTest, pickMeta, META_KEYS, cardCache,
@@ -11867,7 +11947,7 @@ window.G = (function () {
     rfReturnList, rfReturnView,
     openReceivings, openReceiving, receivingById, heldOn, receivingLinesOf, receivingTray, receivingSummary, receivingCostPlan,
     closeReceiving, discardReceiving, tidyReceiving, rfBookCard, rfBookSealed, rfLineUndoable, rfUndoLine,
-    rfReceivingList, rfReceiptView, rfReceivingTrays, rfSealedHome, rfPutawayTrays, rfPutawayStops, rfPutawayStop,
+    rfReceivingList, rfReceiptView, rfReceivingTrays, rfSealedHome, rfPutawayTrays, rfPutawayStops, rfPutawayStop, rfSpot, rfBinSorted,
     rfPutawayCheck, rfPutaway, moveSealedCopies,
     rfCountTasks, rfCountNext, rfCountBin, rfCountMatches, rfCountPost,
     pickListTag, pickListInHand, rfPickQueue, rfCanWork, rfPickerOf, rfPackedHere, rfNeedsStart, rfStartWork, rfCanRelease, rfRelease, rfTakeOver, rfPickWalk, rfConfirmPull, rfReversePull, rfPutBack, rfShortPick, rfFinishPicking, rfPackView, rfPackOrder, setUndoOff,

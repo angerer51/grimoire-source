@@ -320,7 +320,7 @@
       '<div class="rf-card-sub">' + esc(printing(row)) + "</div>" +
       '<div class="rf-chips">' + cardChips(row) + "</div>" +
       forOrders +
-      "</div></div>" + walkTools(walk) + "</div>" +
+      "</div></div>" + (row.sorted ? RF.spotButton("here", row.recordId) : "") + walkTools(walk) + "</div>" +
       '<div class="rf-actions">' +
       '<button class="rf-btn gold" data-act="picked" data-row="' + esc(row.id) + '">' + icon("check") + (row.need > 1 ? " Picked all " + row.need : " Picked") + "</button>" +
       '<button class="rf-btn" data-act="short" data-row="' + esc(row.id) + '">' + icon("triangle-alert") + " Short: not all here</button></div>";

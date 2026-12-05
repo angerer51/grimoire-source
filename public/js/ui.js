@@ -4624,11 +4624,12 @@ window.UI = (function () {
       if (pages <= PIC_MAX_PAGES) {
         const pg = v => Math.ceil(v / per);
         const secA = pg(p.section.from), secB = pg(p.section.to), tA = pg(p.from), tB = pg(p.to);
+        const exactSpot = p.exact !== false, rA = pg(p.rangeFrom || p.from), rB = pg(p.rangeTo || p.to);
         let cells = "";
         for (let i = 1; i <= pages; i++) {
           const filled = Math.min(per, Math.max(0, total - (i - 1) * per));
           const cls = (filled >= per ? "fil" : filled > 0 ? "par" : "vac") +
-            (i >= secA && i <= secB ? " sec" : "") + (i >= tA && i <= tB ? " tgt" : "");
+            (i >= secA && i <= secB ? " sec" : "") + (exactSpot ? (i >= tA && i <= tB ? " tgt" : "") : (i >= rA && i <= rB ? " rng" : ""));
           cells += '<span class="pg ' + cls + '">' + i + "</span>";
         }
         // The target page's pockets, front side of the sheet as you open to it.
@@ -4641,14 +4642,15 @@ window.UI = (function () {
           const cls = k >= a.pocket && k <= lastPocket ? "tgt" : pos <= total ? "fil" : "vac";
           pockets += '<span class="pk ' + cls + '">' + k + "</span>";
         }
+        const pocketsHtml = exactSpot ? '<div class="locpic-page"><div class="locpic-cap"><span>Page ' + a.page + ", pocket " + a.pocket + (lastPocket !== a.pocket ? "–" + lastPocket : "") + "</span></div>" +
+            '<div class="locpic-pockets" style="grid-template-columns:repeat(' + cols + ',1fr)" aria-hidden="true">' + pockets + "</div></div>" : "";
         return '<div class="locpic binder">' +
           '<div class="locpic-cap"><span>' + esc(p.section.label) + " section · pages " + secA + (secB !== secA ? "–" + secB : "") + "</span>" +
             "<span>" + fmt(pages) + " page" + (pages === 1 ? "" : "s") + " · " + per + " per page</span></div>" +
-          '<div class="locpic-pages" role="img" aria-label="' + esc("Binder pages; the " + p.section.label + " section is pages " + secA + "–" + secB + ", this card goes on page " + tA) + '">' + cells + "</div>" +
-          '<div class="locpic-page"><div class="locpic-cap"><span>Page ' + a.page + ", pocket " + a.pocket + (lastPocket !== a.pocket ? "–" + lastPocket : "") + "</span></div>" +
-            '<div class="locpic-pockets" style="grid-template-columns:repeat(' + cols + ',1fr)" aria-hidden="true">' + pockets + "</div></div>" +
+          '<div class="locpic-pages" role="img" aria-label="' + esc("Binder pages; the " + p.section.label + " section is pages " + secA + "–" + secB + (exactSpot ? ", this card is exactly on page " + tA : ", this card could be on any page from " + rA + " to " + rB)) + '">' + cells + "</div>" +
+          pocketsHtml +
           '<div class="locpic-key"><span><i class="k fil"></i>filled</span><span><i class="k vac"></i>empty</span>' +
-            '<span><i class="k sec"></i>' + esc(p.section.label) + " section</span><span><i class=\"k tgt\"></i>" + (p.mode === "here" ? "where it is" : "where it goes") + "</span></div>" +
+            '<span><i class="k sec"></i>' + esc(p.section.label) + " section</span>" + (exactSpot ? "<span><i class=\"k tgt\"></i>" + (p.mode === "here" ? "exact spot" : "exact spot") + "</span>" : "<span><i class=\"k rng\"></i>could be anywhere in here</span>") + "</div>" +
           "</div>";
       }
     }
@@ -4665,23 +4667,26 @@ window.UI = (function () {
         labels += '<span class="lbl' + (tgt ? " tgt" : "") + '" style="left:' + (left + w / 2).toFixed(3) + '%">' + esc(s.label) + "</span>";
       }
     });
-    const mid = pctOf(p.from - 1 + n / 2);
-    const where = p.perPage
-      ? "page " + G.binderSpot(p.from, p.perPage).page
-      : "#" + fmt(p.from) + (n > 1 ? "–" + fmt(p.to) : "");
+    const exactSpot = p.exact !== false;
+    const a0 = exactSpot ? p.from : p.rangeFrom, b0 = exactSpot ? p.to : p.rangeTo;
+    const mid = pctOf(a0 - 1 + (b0 - a0 + 1) / 2);
+    const where = G.placementSpotWords(p).replace(/^cards? /, "");
+    const markHtml = exactSpot
+      ? '<span class="mark" style="left:' + mid.toFixed(3) + '%"><b>' + esc(where) + "</b></span>"
+      : '<span class="rband" style="left:' + pctOf(a0 - 1).toFixed(3) + "%;width:" + Math.max(pctOf(b0 - a0 + 1), 1.2).toFixed(3) + '%"><b>' + esc(where) + "</b></span>";
     return '<div class="locpic box">' +
       '<div class="locpic-cap"><span>Front</span><span>Back</span></div>' +
-      '<div class="locpic-bar" role="img" aria-label="' + esc("Side view, front on the left: " + p.section.label + " section is cards " + p.section.from + "–" + p.section.to + ", this card about " + where) + '">' +
+      '<div class="locpic-bar" role="img" aria-label="' + esc("Side view, front on the left: " + p.section.label + " section is cards " + p.section.from + "–" + p.section.to + ", this card " + (exactSpot ? "exactly " : "could be anywhere in ") + where) + '">' +
         '<span class="fill" style="width:' + pctOf(total).toFixed(3) + '%"></span>' +
         (room > total ? '<span class="room" style="left:' + pctOf(total).toFixed(3) + '%"></span>' : "") +
         segs +
-        '<span class="mark" style="left:' + mid.toFixed(3) + '%"><b>' + esc(where) + "</b></span>" +
+        markHtml +
       "</div>" +
       '<div class="locpic-labels" aria-hidden="true">' + labels + "</div>" +
       '<div class="locpic-scale"><span>1</span><span>' + fmt(total) + " card" + (total === 1 ? "" : "s") +
         (p.cap != null ? " of " + fmt(p.cap) : "") + "</span></div>" +
       '<div class="locpic-key"><span><i class="k fil"></i>filled</span>' + (room > total ? '<span><i class="k vac"></i>room left</span>' : "") +
-        '<span><i class="k sec"></i>' + esc(p.section.label) + " section</span><span><i class=\"k mk\"></i>" + (p.mode === "here" ? "where it is" : "where it goes") + "</span></div>" +
+        '<span><i class="k sec"></i>' + esc(p.section.label) + " section</span>" + (exactSpot ? "<span><i class=\"k mk\"></i>exact spot</span>" : "<span><i class=\"k rg\"></i>could be anywhere in here</span>") + "</div>" +
       "</div>";
   }
   function showPlacement(p, rec) {
@@ -4696,8 +4701,12 @@ window.UI = (function () {
     const n = p.to - p.from + 1;
     $("placeCard").textContent = rec ? (rec.name || "") + " · " + G.recPrinting(rec) + (n > 1 ? " · " + n + " copies" : "") : "";
     $("placePic").innerHTML = placementPicture(p);
-    $("placeText").innerHTML = "<div>" + esc(G.placementSectionText(p)) + "</div><div class=\"muted\">" +
-      esc(G.placementNeighbourText(p).replace(/^./, c => c.toUpperCase())) + ".</div>";
+    const ex = p.exact !== false;
+    // The spot once (tag + one line); the section part only, and the neighbours only for an exact spot.
+    $("placeText").innerHTML = '<div class="spot-tag ' + (ex ? "exact" : "range") + '">' + icon(ex ? "target" : "layout-grid") + "<b>" + (ex ? "Exact spot" : "Range") + "</b> " +
+      esc(G.placementExactText(p)) + "</div>" + (ex ? "" : '<div class="muted">' + esc(G.placementRangeReason(p)) + "</div>") +
+      "<div>" + esc(G.placementSectionText(p).split(". ")[0].replace(/^./, c => c.toUpperCase())) + "</div>" +
+      (ex ? '<div class="muted">' + esc(G.placementNeighbourText(p).replace(/^./, c => c.toUpperCase())) + ".</div>" : "");
     $("placeClose").onclick = () => hideModal("placeModal");
     showModal("placeModal", "placeClose");
   }

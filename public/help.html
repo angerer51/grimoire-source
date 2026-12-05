@@ -159,7 +159,8 @@
         <li><b>Priority</b>: breaks ties when rules match equally. Higher wins.</li>
         <li><b>Pick priority</b>: which location's copies are counted or pulled first. Higher wins.</li>
         <li><b>Sorting tray</b>: cards wait here until you <a href="#putaway-page">empty it</a>. It's never a putaway destination.</li>
-        <li><b>Sorting method</b>: the order cards sit in. Pick a ready-made one such as <i>Set code A–Z, then collector #</i>, or choose <i>Custom…</i> and add levels (set, collector number, name, mana value, color, rarity and more). Pick lists, Inventory (filtered to that location) and Putaway then follow this order.</li>
+        <li><b>Sorting method</b>: the order cards sit in. Pick a ready-made one such as <i>Set code A–Z, then collector #</i>, or choose <i>Custom…</i> and add levels (set, collector number, name, mana value, color, rarity and more). Pick lists, Inventory (filtered to that location) and Putaway then follow this order.
+          <br><b>Exact spot or Range.</b> A card's place is an <b>Exact spot</b> when the sorting method tells it apart from every other printing: <i>Exactly card #142</i>, or <i>Exactly page 16, pocket 7</i> in a binder. It is a <b>Range</b> when another printing ties with it on every level (for example, sorted by <i>Color</i> only, or <i>Set code</i> then <i>Name</i> with several printings of one name in a set). Then it says <i>Somewhere in cards #120–#180</i> and why: those cards can sit in any order, so the card could be anywhere in that run. Other conditions, finishes and languages of the same printing don't make it a range. To get an exact spot, add more levels to the sorting method, such as <i>Collector #</i> last.</li>
         <li id="loc-cards-per-page"><b>Cards per page</b>: binders only. Pockets per side of a sheet (9 unless you change it). Putaway uses it to name the page.</li>
         <li><b>Sell from this location</b>: off by default. Turn it on for places you ship from. <a href="#selling">Listings</a> only list copies here, and the Manapool order matcher only pulls stock from here. Copies elsewhere still count toward a rule's <b>Keep</b>. Leave it off for personal binders, decks and sorting trays.</li>
       </ul>
@@ -200,7 +201,7 @@
         <li id="putaway-capacity"><b>Capacity</b>: how full each location is.</li>
       </ul>
       <h3 id="putaway-where">Where inside a sorted location</h3>
-      <p>If the destination has a <b>sorting method</b>, the tabs above also say where in it the card goes: the card it follows (or "at the start" or "at the end") and a rough position, like <i>ELD section: cards 234–284, this one about #251</i>. In a binder it reads as pages instead, like <i>pages 26–32, this one about page 28, pocket 8</i>.</p>
+      <p>If the destination has a <b>sorting method</b>, the tabs above also say where in it the card goes: the card it follows (or "at the start" or "at the end") and a rough position, like <i>ELD section: cards 234–284. Exactly card #251</i>, tagged <b>Exact spot</b>. If the sorting method can't tell the card from its neighbours it says <b>Range</b> instead, like <i>Somewhere in cards #240–#260</i>. In a binder it reads as pages: <i>pages 26–32. Exactly page 28, pocket 8</i>.</p>
       <p>The <svg class=ic aria-hidden=true><use href=/icons/sprite.svg#map-pin></use></svg> <b>Show where it goes</b> button draws the box or binder with the spot marked. It's a guess to start from. A card filed out of order throws it off.</p>
       <p class="doc-backtop"><a href="#top">↑ Back to top</a></p>
     </section>
@@ -683,6 +684,7 @@
       <p><b>Short because of a tote:</b> if a ticket at the desk is short and copies of that card are in another ticket's tote, the line says so, for example <span class="short-tag">short 2 (2 in a tote, pulled by Sam)</span>, on screen and on the printouts. The stock isn't missing, so there's no need to chase or recount the bin.</p>
       <p><b>Cards pulled while the desk screen is open:</b> right before a count, a chase or <b>Complete</b>, the desk checks the server for anything picked on another device, and the button says <b>Checking…</b> while it does. You can start typing as soon as a bin opens. If a card's stock changed while you were counting (a pick, a move or another device), that row clears, the message names that card, and <b>Apply</b> stops if you'd pressed it. Count that row again. If you were typing in it, the cursor has left the box, so click back in. Your other rows stay as you typed them. If the desk can't reach the server, nothing is applied and it says so. Check the connection and press the button again.</p>
       <p><b>To cancel it:</b> open it in Warehouse Mode, press <b>Picked so far</b>, then <b>Reverse</b> each line and put the cards back. On a released ticket you can do this without starting it, so anyone can, even if the picker has gone home. If someone still has it, a manager can release it or take it over first. Once nothing is pulled, discard it at the desk.</p>
+      <p><b>Where in the bin:</b> when a bin has a <a href="#locations">sorting method</a>, the pick stop, the put-away stop and each bin row in <b>Find and move</b> have a <b>Where in the bin</b> button. It opens a screen that says <b>Exact spot</b> (<i>Exactly card #142</i>, or a page and pocket in a binder) or <b>Range</b> (<i>Somewhere in cards #120–#180</i>, with why), the section it's in and the card it follows. <b>Done</b> takes you back. Bins with no sorting method don't show the button, and the screen never shows prices.</p>
       <h3 id="rf-find">Find and move cards</h3>
       <p>Press <b>Find and move</b>, type part of a card's name and press <b>Find it</b>, then choose the printing. Each bin that has it is listed by condition, finish and language, with how many are on the shelf, and where the rest of the book is: for example <i>2 in a tote, pulled by Sam</i> or <i>1 lent</i>. So what's on the shelf, in a tote and lent adds up to the book. <b>Look in a bin</b> shows what's in one bin: scan its label, or type part of its name, which works with no labels at all.</p>
       <ol class="steps">
@@ -843,6 +845,13 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.05-02</span><span class="ce-date">Dec 5, 2026</span></div>
+      <ul>
+        <li>New: <b>Warehouse Mode</b> has a <b>Where in the bin</b> button on the pick stop, the put-away stop and each bin row in <b>Find and move</b>, for any bin with a sorting method.</li>
+        <li>Improved: the "where in the bin" screens (Warehouse Mode and the desk's map pin) now say <b>Exact spot</b> when the sorting method pins the card down ("Exactly card #142", or a page and pocket in a binder), and <b>Range</b> when other printings tie with it ("Somewhere in cards #120–#180", with the reason). The old "about" wording is gone.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.05-01</span><span class="ce-date">Dec 5, 2026</span></div>
       <ul>
