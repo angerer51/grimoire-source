@@ -1155,6 +1155,7 @@ window.UI = (function () {
   let restartState = "idle"; // idle | counting | down
   let restartAt = null;
   let restartReason = "";
+  let restartStop = false;   // #521: a stop (the desktop app's Quit), not a restart
   let versionShown = false;
 
   // While the banner says "Back online, but your last change hasn't saved
@@ -1180,7 +1181,7 @@ window.UI = (function () {
     const secs = Math.max(0, Math.round((restartAt - Date.now()) / 1000));
     const mm = Math.floor(secs / 60), ss = String(secs % 60).padStart(2, "0");
     const prefix = restartReason ? restartReason + " — " : "";
-    restartBannerShow(prefix + "⚠ This server will restart in " + mm + ":" + ss + ". Your work is being saved now.");
+    restartBannerShow(prefix + (restartStop ? "⚠ Grimoire is closing in " : "⚠ This server will restart in ") + mm + ":" + ss + ". Your work is being saved now.");
   }
   async function restartPoll() {
     let m;
@@ -1188,7 +1189,7 @@ window.UI = (function () {
     catch (e) {
       restartState = "down";
       clearInterval(restartTickTimer);
-      restartBannerShow("Restarting — reconnecting…");
+      restartBannerShow(restartStop ? "Grimoire has closed. Open it again to carry on." : "Restarting — reconnecting…");
       return;
     }
     // This device became the store's kiosk (#433): any other Grimoire tab left
@@ -1224,10 +1225,12 @@ window.UI = (function () {
       }
       restartAt = m.restart.at;
       restartReason = m.restart.reason || "";
+      restartStop = !!m.restart.stop;
       restartTick();
     } else if (restartState === "counting") {
       restartState = "idle";
       restartReason = "";
+      restartStop = false;
       clearInterval(restartTickTimer);
       restartBannerHide();
     }

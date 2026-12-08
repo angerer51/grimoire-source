@@ -68,7 +68,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.08-01";
+const VERSION = "2026.12.08-02";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -241,13 +241,18 @@ let CFG = null;
    disk read on every request. */
 let PENDING_RESTART = null;
 let restartWatchTimer = null;
+const BOOTED_AT = Date.now();
 
 async function checkRestartRequest(server) {
   const req = await store.readRestartRequest().catch(() => null);
   PENDING_RESTART = req;
   if (!req || Date.now() < Number(req.at)) return;
+  // #521: a stop (the desktop app's Quit, `--stop-in`) takes the same
+  // graceful path - countdown, flushes, handles released, port closed - and
+  // then just exits: nothing respawned.
+  const stopping = !!req.stop;
 
-  log("[restart] countdown elapsed - restarting now" + (req.reason ? " (" + req.reason + ")" : ""));
+  log("[restart] countdown elapsed - " + (stopping ? "stopping now" : "restarting now") + (req.reason ? " (" + req.reason + ")" : ""));
   clearInterval(restartWatchTimer);
   // Clear the request BEFORE respawning, or the new process would see the
   // same past-due request on its very first check and loop forever.
@@ -266,7 +271,7 @@ async function checkRestartRequest(server) {
   // #503: under systemd nobody else is left to save "last active" (bye()
   // does this on a stop), and the exit below follows right after.
   const plan = supervisor.restartPlan(process.env);
-  if (plan.mode === "exit") await auth.flushPresence().catch(() => {});
+  if (plan.mode === "exit" || stopping) await auth.flushPresence().catch(() => {});
 
   // Close THIS process's server and actually wait for the port to be
   // released before spawning the replacement. The old order (spawn, then
@@ -284,6 +289,11 @@ async function checkRestartRequest(server) {
     if (server) server.close(finish); else finish();
     setTimeout(finish, 4000).unref();
   });
+
+  if (stopping) {
+    log("[restart] stopped (asked to stop, not restart)");
+    process.exit(0);
+  }
 
   // #503: a supervisor (systemd) starts the new process itself. A spawned
   // child would sit in the same cgroup and be killed along with us.
@@ -4217,6 +4227,20 @@ async function cliRestartIn() {
   console.log("If no server is currently running, this takes effect the next time one starts and then idles past the deadline.");
 }
 
+/* #521: the desktop app's Quit. The same request file and countdown as
+   --restart-in (pages show it and save at once), but the server then exits
+   instead of starting again. requestedAt marks it for the process running
+   now: a server that starts later drops it (supervisor.staleStop). */
+async function cliStopIn() {
+  const raw = argValue("--stop-in");
+  const n = raw == null || raw === "" ? NaN : Number(raw);
+  const seconds = Number.isFinite(n) ? Math.min(600, Math.max(0, n)) : 8;
+  const reason = argValue("--message") || "";
+  const now = Date.now();
+  await store.writeRestartRequest({ at: now + seconds * 1000, reason, requestedBy: "cli", stop: true, requestedAt: now });
+  console.log("Stop requested: a running server on this data directory will save and stop in " + seconds + "s.");
+}
+
 /* Queue a digest run for a past day on the RUNNING server - it, not this
    one-shot process, holds the card index and price archive build() needs.
   --send-digest [YYYY-MM-DD]  default yesterday (UTC), same as the daily job
@@ -4246,6 +4270,8 @@ function help() {
     "  node server/index.js --invite           mint an invite code",
     "  node server/index.js --restart-in N     warn connected users, then restart the running server in N seconds",
     "                                           (add --message \"...\" to customize the banner text)",
+    "  node server/index.js --stop-in N        the same countdown, then the running server saves and stops for good",
+    "                                           (default 8s; the desktop app's Quit)",
     "  node server/index.js --send-digest [DATE] have the running server email the digest for DATE (default yesterday)",
     "                                           to every subscriber (add --bcc ADDRESS, --only-newsworthy)",
     "  node server/index.js --where            print the data directory and exit",
@@ -4297,6 +4323,7 @@ async function main() {
   if (hasArg("--add-user")) { await cards.init(CFG, { log: () => {} }).catch(() => {}); await cliAddUser(CFG); return; }
   if (hasArg("--invite")) { await cliInvite(); return; }
   if (hasArg("--restart-in")) { await cliRestartIn(); return; }
+  if (hasArg("--stop-in")) { await cliStopIn(); return; }
   if (hasArg("--send-digest")) { await cliSendDigest(); return; }
 
   if (hasArg("--refresh-cards")) {
@@ -4452,6 +4479,12 @@ async function main() {
   // Every 3s rather than piggybacking on the 10-minute job loop above - a
   // restart countdown needs to be noticed promptly, not up to 10 minutes late.
   // The same tick also picks up a `--send-digest` request.
+  // #521: a stop asked of an earlier process isn't for this one.
+  const leftover = await store.readRestartRequest().catch(() => null);
+  if (supervisor.staleStop(leftover, BOOTED_AT)) {
+    await store.clearRestartRequest().catch(() => {});
+    log("[restart] dropped a stop request left over from before this start");
+  }
   checkRestartRequest(server).catch(e => log("[restart] check failed: " + e.message));
   restartWatchTimer = setInterval(() => {
     checkRestartRequest(server).catch(e => log("[restart] check failed: " + e.message));

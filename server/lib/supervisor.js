@@ -28,4 +28,15 @@ function restartPlan(env) {
   return { mode: "exit", code: RESTART_EXIT_CODE, supervisor: v };
 }
 
-module.exports = { restartPlan, RESTART_EXIT_CODE };
+/* A stop (#521: the desktop app's Quit, `--stop-in`) is asked of the process
+   running when it was written. One left over from before this process started
+   (nobody was running, or it crashed first) would otherwise stop the next start
+   the moment it boots, so boot drops it. A stop without requestedAt can't say
+   when it was asked: dropped too. Restarts aren't touched. */
+function staleStop(req, startedAt) {
+  if (!req || !req.stop) return false;
+  const asked = Number(req.requestedAt);
+  return !(asked >= Number(startedAt));
+}
+
+module.exports = { restartPlan, staleStop, RESTART_EXIT_CODE };

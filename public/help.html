@@ -49,6 +49,7 @@
           <option value="admin">17. For administrators</option>
           <option value="account">18. Your account &amp; security</option>
           <option value="warehouse-mode">19. Warehouse Mode</option>
+          <option value="run-yourself">20. Run Grimoire yourself</option>
           </select>
         </label>
         <input id="guideSearch" type="search" autocomplete="off" placeholder="Search the guide…" aria-label="Search the guide">
@@ -74,6 +75,7 @@
         <a href="#admin">17. For administrators</a>
         <a href="#account">18. Your account &amp; security</a>
         <a href="#warehouse-mode">19. Warehouse Mode</a>
+        <a href="#run-yourself">20. Run Grimoire yourself</a>
         </nav>
       </aside>
       <div class="guide-body">
@@ -749,6 +751,39 @@
       <p>Warehouse Mode works live only. With no signal it stops with a full-screen message. Stay on that screen and walk back into Wi-Fi: it carries on by itself where you left off.</p>
       <p class="doc-backtop"><a href="#top">↑ Back to top</a></p>
     </section>
+
+    <section id="run-yourself">
+      <h2>20. Run Grimoire yourself</h2>
+      <p>Grimoire can run on your own Windows computer. Your collection, your accounts and your Mana Pool token stay on that computer and are never sent to anyone else.</p>
+      <h3 id="run-install">Install it on Windows</h3>
+      <ol>
+        <li>Download <b>Grimoire-Setup</b> (a file ending in <code>.exe</code>) and open it.</li>
+        <li>Windows may show a blue box, <b>Windows protected your PC</b>. Grimoire's download isn't signed with a paid certificate yet, so Windows doesn't recognise it. Click <b>More info</b>, check that it says <b>Grimoire-Setup</b>, then click <b>Run anyway</b>.</li>
+        <li>Press <b>Install</b>. It installs for you only, so no administrator password is needed. Leave <b>Open Grimoire now</b> ticked and press <b>Finish</b>.</li>
+        <li>Grimoire opens in its own window. Press <b>Create one</b> and make your account: the first account is the owner. Write down the <a href="#desktop-recovery">recovery code</a> it shows you.</li>
+      </ol>
+      <h3 id="run-connect">Connect Mana Pool and phones</h3>
+      <ul class="deflist">
+        <li><b>Mana Pool</b>: in <b>Settings → Integrations</b>, enter the email you sign in to Mana Pool with and an access token from your Mana Pool seller account, then press <b>Save Mana Pool</b> (<a href="#selling-connect-desktop">more</a>).</li>
+        <li><b>Phones for Warehouse Mode</b>: tick <b>Let phones on this Wi-Fi connect</b> under <b>Admin → System</b> (<a href="#desktop-phones">more</a>). If Windows asks about <b>Node.js JavaScript Runtime</b>, that's Grimoire: allow it on private networks.</li>
+      </ul>
+      <h3 id="run-tray">Opening and closing it</h3>
+      <ul class="deflist">
+        <li><b>Open</b>: from the Start menu or the desktop shortcut. If it's already running, that brings its window to the front.</li>
+        <li><b>The tray icon</b>: while Grimoire runs, its icon sits by the clock (it may be under the <b>^</b> arrow). Closing the window leaves Grimoire running there, so phones keep working. Click the icon to open the window again.</li>
+        <li><b>Quit</b>: right-click the tray icon and choose <b>Quit Grimoire</b>. Open pages save your work first, then Grimoire stops and its window closes. This takes about ten seconds.</li>
+        <li><b>Start with Windows</b>: tick it in the same menu and Grimoire starts in the tray when you sign in to Windows.</li>
+      </ul>
+      <h3 id="run-update">Updating, backing up and removing</h3>
+      <ul class="deflist">
+        <li><b>Update</b>: open a newer Grimoire-Setup. It closes Grimoire (saving first), updates it and keeps all your data.</li>
+        <li><b>Your data</b> is in the folder <code>%LOCALAPPDATA%\Grimoire Desktop\data</code>. To back it up, quit Grimoire and copy that folder somewhere safe.</li>
+        <li><b>Remove</b>: in Windows <b>Settings → Apps → Installed apps</b>, find <b>Grimoire</b> and choose <b>Uninstall</b>. Your data is kept unless you tick <b>Also delete my data</b>, so installing again picks up where you left off.</li>
+      </ul>
+      <h3 id="run-mac-linux">On a Mac or Linux</h3>
+      <p>There's no installer yet. Install <b>Node.js 22</b> from nodejs.org, download Grimoire's files, and put <code>{ "mode": "desktop" }</code> in a <code>config.json</code> next to them. Then run <code>node server/index.js</code> in that folder and open <code>http://127.0.0.1:8787</code> in your browser. The project README has the details.</p>
+      <p class="doc-backtop"><a href="#top">↑ Back to top</a></p>
+    </section>
       </div>
     </div>
   </div>
@@ -872,6 +907,13 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.08-02</span><span class="ce-date">Dec 8, 2026</span></div>
+      <ul>
+        <li>New: Grimoire for Windows. An installer puts Grimoire on your own computer in its own window, with a tray icon to open it, start it with Windows, or quit. Help has a new <b>Run Grimoire yourself</b> section.</li>
+        <li>Improved: closing the Windows app shows "Grimoire is closing" and saves your work before it stops.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.08-01</span><span class="ce-date">Dec 8, 2026</span></div>
       <ul>
