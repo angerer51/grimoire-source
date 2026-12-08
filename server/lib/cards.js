@@ -348,6 +348,72 @@ function isPaperCard(card) {
   return !Array.isArray(card.games) || card.games.length === 0 || card.games.includes("paper");
 }
 
+/* ---------- The data feed's printings (#520) ----------
+   Desktop copies get their card data from the owner's server (server/lib/
+   feed.js), as the printings Scryfall's default_cards holds, not all_cards'
+   every language. default_cards is each printing in English, or in one
+   language when it has no English one, picked in Scryfall's own language
+   order (checked against the real files of 2026-12-08: 120,286 printings,
+   0 missing, 0 extra). Decided from the live index alone: no second map. */
+const LANG_ORDER = ["en", "es", "fr", "de", "it", "pt", "ja", "ko", "ru", "zhs", "zht", "he", "la", "grc", "ar", "sa", "ph", "qya"];
+const langRank = lang => { const i = LANG_ORDER.indexOf(lang); return i < 0 ? LANG_ORDER.length : i; };
+function isFeedPrinting(card) {
+  if (!card) return false;
+  const lang = card.lang || "en";
+  if (lang === "en") return true;
+  const mine = langRank(lang);
+  for (let i = 0; i < mine; i++) if (byPrint.has(printKey(card.set, card.collector, LANG_ORDER[i]))) return false;
+  if (mine === LANG_ORDER.length) {
+    // A language outside the list: the first of those alphabetically, after every listed one.
+    for (const other of LANG_ORDER) if (byPrint.has(printKey(card.set, card.collector, other))) return false;
+  }
+  return true;
+}
+
+/* trim()'s fields in trim()'s order, and the ones the feed carries in its
+   card files: everything but the daily-moving VOLATILE_FIELDS (declared
+   below), which go in its small prices file instead, so a day where only
+   prices moved changes one file, not the whole card set. */
+let cardFieldsMemo = null;
+const cardFields = () => cardFieldsMemo || (cardFieldsMemo = Object.keys(trim({})));
+const feedFields = () => cardFields().filter(k => !VOLATILE_FIELDS.includes(k));
+const numOrNull = v => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+/* One feed line back into the record trim() makes. `px` is its prices row
+   [id, usd, usdFoil, usdEtched, edhrecRank], Scryfall's own numbers, as in a
+   default_cards download. A field the feed lacks (an older feed after trim()
+   gained one) gets trim()'s empty value. */
+function fromFeed(f, px) {
+  let empty = null;
+  const rec = {};
+  for (const k of cardFields()) {
+    if (f && k in f) { rec[k] = f[k]; continue; }
+    empty = empty || trim({});
+    rec[k] = empty[k];
+  }
+  const p = px || [];
+  rec.usd = rec.scryfallUsd = numOrNull(p[1]);
+  rec.usdFoil = rec.scryfallUsdFoil = numOrNull(p[2]);
+  rec.usdEtched = rec.scryfallUsdEtched = numOrNull(p[3]);
+  rec.edhrecRank = numOrNull(p[4]);
+  rec.id = String(rec.id || "");
+  setHay(rec);
+  return rec;
+}
+/* The prices row a printing contributes to the feed: Scryfall's numbers even
+   when cards.priceSource has laid Manapool's over usd. */
+function feedPrices(card) {
+  const pick = (own, live) => (own !== undefined ? own : live);
+  return [card.id, pick(card.scryfallUsd, card.usd), pick(card.scryfallUsdFoil, card.usdFoil),
+    pick(card.scryfallUsdEtched, card.usdEtched), card.edhrecRank == null ? null : card.edhrecRank];
+}
+
+/* Where refreshBulk() reads from: Scryfall's bulk file, or (desktop mode with
+   the feed on, #520) a source feed.js registers here. A source is
+   { enabled(), info() -> {type, updatedAt, id}, stream(accept) -> count,
+   sets() -> [set] }; stream() hands accept() records already in trim()'s shape. */
+let bulkSource = null;
+function setBulkSource(src) { bulkSource = src || null; }
+
 /* ---------- Index ----------
    `maps`, when passed, is a private {byPrint,byId,byName} bundle to build
    into instead of the live module-level ones - see refreshBulk()'s "build in
@@ -589,13 +655,21 @@ async function refreshSets() {
       code: s.code, name: s.name, type: s.set_type,
       released: s.released_at || "", cards: s.card_count || 0, digital: !!s.digital
     }));
-    setsByCode = new Map(); setsByName = new Map();
-    for (const s of sets) {
-      setsByCode.set(s.code.toLowerCase(), s);
-      setsByName.set(s.name.toLowerCase(), s.code);
-    }
-    await store.writeJsonCompact(setsFile(), { fetchedAt: new Date().toISOString(), sets });
+    await useSets(sets);
   } catch (e) { /* the app works without the set list; it only aids TCG imports */ }
+}
+/* Install a set list ({code, name, type, released, cards, digital}) and keep
+   it on disk: Scryfall's (refreshSets) or the data feed's (#520). */
+async function useSets(sets) {
+  const list = (Array.isArray(sets) ? sets : []).filter(s => s && s.code && s.name);
+  if (!list.length) return false;
+  setsByCode = new Map(); setsByName = new Map();
+  for (const s of list) {
+    setsByCode.set(String(s.code).toLowerCase(), s);
+    setsByName.set(String(s.name).toLowerCase(), s.code);
+  }
+  await store.writeJsonCompact(setsFile(), { fetchedAt: new Date().toISOString(), sets: list });
+  return true;
 }
 
 async function loadSetsFromDisk() {
@@ -614,23 +688,31 @@ async function refreshBulk(opts) {
   if (state.building) return { skipped: "already building" };
   state.building = true;
   state.error = null;
-  state.progress = "checking Scryfall bulk index";
+  // #520: a desktop copy with the data feed on reads the owner's feed instead.
+  const src = bulkSource && bulkSource.enabled() ? bulkSource : null;
+  state.progress = src ? "checking the card data feed" : "checking Scryfall bulk index";
   const started = Date.now();
   try {
-    const info = await bulkInfo();
+    const info = src ? await src.info() : await bulkInfo();
     const meta = await store.readJson(metaFile(), null);
-    if (!force && meta && meta.updatedAt === info.updatedAt && meta.bulkType === info.type) {
+    if (!force && meta && meta.updatedAt === info.updatedAt && meta.bulkType === info.type &&
+        (info.id || null) === (meta.id || null)) {
       state.progress = "";
       state.building = false;
-      log("bulk file unchanged since " + info.updatedAt + " - keeping the cache");
+      log((src ? "card data feed" : "bulk file") + " unchanged since " + info.updatedAt + " - keeping the cache");
       return { skipped: "unchanged", updatedAt: info.updatedAt };
     }
 
-    log("downloading " + info.type + " (" + Math.round(info.bytes / 1048576) + " MB compressed, " +
-      (info.jsonl ? "JSON Lines" : "JSON array") + ") from " + info.url);
-    state.progress = "downloading " + info.type;
-    const res = await liveFetch(info.url, { headers: { Accept: "application/json" } });
-    if (!res.ok || !res.body) throw new Error("bulk download returned HTTP " + res.status);
+    let res = null;
+    if (src) {
+      log("building the card index from the data feed (Scryfall's file of " + info.updatedAt + ")");
+    } else {
+      log("downloading " + info.type + " (" + Math.round(info.bytes / 1048576) + " MB compressed, " +
+        (info.jsonl ? "JSON Lines" : "JSON array") + ") from " + info.url);
+      state.progress = "downloading " + info.type;
+      res = await liveFetch(info.url, { headers: { Accept: "application/json" } });
+      if (!res.ok || !res.body) throw new Error("bulk download returned HTTP " + res.status);
+    }
 
     const tmpNd = store.p("tmp", "cards.building.ndjson");
     await fsp.mkdir(path.dirname(tmpNd), { recursive: true });
@@ -665,7 +747,10 @@ async function refreshBulk(opts) {
     let pendingDrain = null;
     const onCard = obj => {
       if (!obj || obj.object !== "card") return;
-      let card = trim(obj);
+      accept(trim(obj));
+    };
+    // A record in trim()'s shape, from Scryfall (onCard) or the feed (#520).
+    const accept = card => {
       // Arena/MTGO-only printings never even reach the disk cache - not just
       // filtered out of the runtime index (indexCard() does that too, but a
       // stale disk cache built before this existed still needs a fresh
@@ -687,12 +772,16 @@ async function refreshBulk(opts) {
       }
     };
 
-    const { stream, gzipped } = await maybeGunzip(res.body);
-    if (gzipped) log("  inflating gzip as it streams");
     state.progress = "indexing " + info.type;
-    const total = info.jsonl
-      ? await streamJsonLines(stream, onCard)
-      : await streamJsonArray(stream, onCard);
+    let total;
+    if (src) total = await src.stream(accept);
+    else {
+      const { stream, gzipped } = await maybeGunzip(res.body);
+      if (gzipped) log("  inflating gzip as it streams");
+      total = info.jsonl
+        ? await streamJsonLines(stream, onCard)
+        : await streamJsonArray(stream, onCard);
+    }
 
     await Promise.all(writeQueue);
     await new Promise((resolve, reject) => { out.end(err => err ? reject(err) : resolve()); });
@@ -708,6 +797,8 @@ async function refreshBulk(opts) {
     await store.writeJson(metaFile(), {
       bulkType: info.type,
       updatedAt: info.updatedAt,
+      // #520: the feed's content id, so an unchanged feed is skipped like an unchanged bulk file.
+      id: info.id || undefined,
       builtAt: new Date().toISOString(),
       count: state.count
     });
@@ -721,7 +812,8 @@ async function refreshBulk(opts) {
     flushLive();
     try { await compactLiveCache(building); }
     catch (e) { log("live.ndjson compaction skipped: " + (e.message || e)); }
-    await refreshSets();
+    if (src) await useSets(await src.sets().catch(e => { log("set list from the feed skipped: " + (e.message || e)); return null; }));
+    else await refreshSets();
     // trim() always resets usd/usdFoil/usdEtched to Scryfall's raw numbers,
     // so a rebuild wipes any earlier Manapool overlay - re-apply here so
     // "Rebuild the card database now" (or a scheduled refresh landing off
@@ -1519,6 +1611,9 @@ module.exports = {
   priceFor, cardByKey, cardById, localOne, all, bySet, setCompletion, applyPriceSource, oracleFinishTotal,
   normNum, printKey, collectorVariants, trim,
   liveFetch, flushLive,
+  // The data feed (#520, server/lib/feed.js)
+  isFeedPrinting, fromFeed, feedPrices, feedFields, setBulkSource, useSets,
+  byKey: key => byPrint.get(key) || null,
   get count() { return state.count; },
   get ready() { return state.ready; }
 };

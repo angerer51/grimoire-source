@@ -225,6 +225,11 @@ function openDb() {
   stmt.deleteCrossCacheForDate = db.prepare("DELETE FROM cross_cache WHERE date = ?");
   stmt.deleteAllCrossCache = db.prepare("DELETE FROM cross_cache");
   stmt.deletePriceDaysForKey = db.prepare("DELETE FROM price_days WHERE key = ?");
+  // The data feed (#520): one day's rows a page at a time in key order (the
+  // date index holds the key), and a whole day replaced on a desktop copy.
+  stmt.dayPage = db.prepare(`SELECT key, rank, ${PRICE_COLS.join(", ")} FROM price_days WHERE date = ? AND key > ? ORDER BY key LIMIT ?`);
+  stmt.snapshotInfo = db.prepare("SELECT date, count, built_at AS builtAt FROM snapshots WHERE date = ?");
+  stmt.deletePriceDaysForDate = db.prepare("DELETE FROM price_days WHERE date = ?");
   // One per vendor (5, not per vendor+finish) - "does this vendor price this
   // printing at all, in any finish" for the movers page's vendorCoverage stat.
   stmt.vendorCoverage = {};
@@ -1336,7 +1341,10 @@ async function snapshot(opts) {
     }
     if (!force && stmt.snapshotByDate.get(date)) return { skipped: "already snapshotted " + date };
 
-    const mp = await mtgjson.pricesToday();
+    // #520: a desktop copy with the data feed off has no MTGJSON (it's off
+    // the desktop allowlist): its history is Scryfall's own TCGplayer
+    // numbers from the card index, one vendor, from the day it starts.
+    const mp = opts && opts.source === "index" ? indexPrices() : await mtgjson.pricesToday();
     let count = 0, purgedNonCards = 0;
     transaction(() => {
       for (const card of cards.all()) {
@@ -1407,6 +1415,74 @@ async function snapshot(opts) {
       (purgedNonCards ? " (" + purgedNonCards + " token/emblem printings excluded)" : ""));
     return { ok: true, date, printings: count, priced: count, purgedNonCards };
   });
+}
+
+/* pricesToday()'s shape from the card index alone: Scryfall's usd numbers
+   are TCGplayer's, so they file under "tcg". */
+function indexPrices() {
+  const num = v => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  return {
+    asOf: null,
+    bySc: {
+      get(id) {
+        const c = cards.cardById(id);
+        if (!c) return undefined;
+        const own = (a, b) => num(a !== undefined ? a : b);
+        const row = [own(c.scryfallUsd, c.usd), own(c.scryfallUsdFoil, c.usdFoil), own(c.scryfallUsdEtched, c.usdEtched)];
+        return row.some(v => v != null) ? { tcg: row } : undefined;
+      }
+    }
+  };
+}
+
+/* ---------- The data feed (#520, server/lib/feed.js) ----------
+   Publish side: one snapshot day, a page at a time. Pull side (a desktop
+   copy): a day from the owner's server replaces that day here. */
+function snapshotInfo(date) { return stmt.snapshotInfo.get(date) || null; }
+function dayPage(date, afterKey, limit) { return stmt.dayPage.all(date, afterKey || "", limit || 5000); }
+
+/* `rows` is an async iterable of [key, rank, ...values in `cols` order]
+   (cols names PRICE_COLS entries; one this archive lacks is dropped, one it
+   has that the feed lacks stays empty). Written in chunks, the snapshot row
+   last, so Movers keeps reading the previous latest day until this one is
+   complete. */
+async function importDay(date, cols, rows) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error("bad date " + date);
+  return store.withLock("price-snapshot", async () => {
+    const at = PRICE_COLS.map(c => (cols || []).indexOf(c));
+    const num = v => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+    let batch = [], count = 0, first = true;
+    const flush = () => {
+      const these = batch; batch = [];
+      transaction(() => {
+        if (first) { stmt.deletePriceDaysForDate.run(date); first = false; }
+        for (const r of these) stmt.upsertDay.run(...r);
+      });
+    };
+    for await (const r of rows) {
+      if (!Array.isArray(r) || typeof r[0] !== "string" || !r[0]) continue;
+      const vals = [r[0], date, num(r[1])];
+      for (const i of at) vals.push(i < 0 ? null : num(r[2 + i]));
+      batch.push(vals);
+      count++;
+      if (batch.length >= 5000) flush();
+    }
+    if (batch.length || first) flush();
+    transaction(() => {
+      stmt.upsertSnapshot.run(date, count, null, new Date().toISOString());
+      stmt.deleteMoversCacheForDate.run(date);
+      stmt.deleteCrossCacheForDate.run(date);
+    });
+    clearSweepCache();
+    return count;
+  });
+}
+/* After a batch of importDay()s: the usual pruning and WAL checkpoint. */
+async function afterImport() {
+  await pruneDays();
+  const latestDay = latestDateStr();
+  if (latestDay) transaction(() => { stmt.deleteStaleMoversCache.run(latestDay); stmt.deleteStaleCrossCache.run(latestDay); });
+  checkpointAndOptimize();
 }
 
 async function pruneDays() {
@@ -1617,6 +1693,7 @@ function dbHandle() { return db; }
 module.exports = {
   init, snapshot, movers, goldenCrosses, watchPrices, history, portfolio, status, backfillFromMtgjson, vendorPricesFor,
   migrateFromLegacyFiles, availableDates, latest, today, daysAgo, shiftDate, closeDb, dbHandle,
-  VENDOR_CODES, DEFAULT_VENDOR,
+  snapshotInfo, dayPage, importDay, afterImport,
+  VENDOR_CODES, DEFAULT_VENDOR, PRICE_COLS,
   _ma: { medianOf, maPctOf, slidingMedian, windowMedian, MA_SPAN, dayNum, goldenCrossOf, CROSS_MAX_DAYS }
 };

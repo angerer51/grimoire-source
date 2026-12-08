@@ -48,7 +48,8 @@ test("desktop defaults: this PC only, invite sign-up, default_cards, Mana Pool o
 test("hosted-only routes: tickets, email, GitHub and Mana Pool's sign-in; Disconnect stays", () => {
   for (const p of ["/api/tickets", "/api/tickets/abc/reply", "/api/admin/tickets", "/api/admin/tickets/1/github",
     "/api/admin/email", "/api/admin/email/test", "/api/admin/github", "/api/admin/github/test",
-    "/api/admin/manapool-app", "/api/manapool/oauth/start", "/api/manapool/oauth/callback"]) {
+    "/api/admin/manapool-app", "/api/manapool/oauth/start", "/api/manapool/oauth/callback",
+    "/api/admin/mtgjson/backfill", "/api/admin/mtgjson/status"]) {
     assert.equal(desktop.hostedOnly(p), true, p);
   }
   for (const p of ["/api/manapool/oauth/disconnect", "/api/manapool/status", "/api/integrations", "/api/integrations/manapool",
@@ -57,11 +58,13 @@ test("hosted-only routes: tickets, email, GitHub and Mana Pool's sign-in; Discon
   }
 });
 
-test("a fresh desktop config may reach exactly: this PC, its own Mana Pool and the interim card data hosts", () => {
+test("a fresh desktop config may reach exactly: this PC, its own Mana Pool, the data feed and Scryfall", () => {
   const hosts = [...desktop.allowedHosts(desktop.defaults())].sort();
-  assert.deepEqual(hosts, ["127.0.0.1", "::1", "[::1]", "api.scryfall.com", "data.scryfall.io", "localhost", "manapool.com", "mtgjson.com"].sort());
-  // Never the hosted site's own accounts.
-  for (const h of ["api.github.com", "api.resend.com", "auth.manapool.com", "storage.googleapis.com", "grimoire-tracker.com", "api.stripe.com"]) {
+  // #520: the owner's data feed replaced MTGJSON; Scryfall stays (single printings, tags, the feed switched off).
+  assert.deepEqual(hosts, ["127.0.0.1", "::1", "[::1]", "api.scryfall.com", "data.scryfall.io", "localhost", "manapool.com", "grimoire-tracker.com"].sort());
+  assert.equal(desktop.defaults().feed.url, desktop.FEED_URL);
+  // Never the hosted site's own accounts, nor MTGJSON.
+  for (const h of ["api.github.com", "api.resend.com", "auth.manapool.com", "storage.googleapis.com", "api.stripe.com", "mtgjson.com"]) {
     assert.equal(hosts.includes(h), false, h);
   }
   // Pitney Bowes and the feed only once switched on / set.
@@ -83,6 +86,13 @@ test("the fetch guard refuses a host off the allowlist, logs it once, and passes
   }
   await assert.rejects(fetch("https://api.github.com/again"), e => e.status === 501);
   assert.deepEqual(seen, ["https://manapool.com/api/v1/seller/orders", "https://api.scryfall.com/bulk-data"]);
+  // #520: the data feed switch, off, refuses the feed's host at once; on again, it passes.
+  desktop.setFeedEnabled(false);
+  await assert.rejects(fetch("https://grimoire-tracker.com/feed/manifest.json"), e => e.status === 501);
+  desktop.setFeedEnabled(true);
+  await fetch("https://grimoire-tracker.com/feed/manifest.json");
+  assert.equal(seen[seen.length - 1], "https://grimoire-tracker.com/feed/manifest.json");
+  seen.pop();
   assert.equal(logged.filter(m => /api\.github\.com/.test(m)).length, 1, "one line per host");
   // Installing twice doesn't stack a second guard.
   const g = globalThis.fetch;
@@ -94,6 +104,7 @@ test("the fetch guard refuses a host off the allowlist, logs it once, and passes
 test("the phones switch: saved in the data dir, off by default; addresses are private IPv4 only", async () => {
   store.init({ dataDir: scratch() });
   assert.deepEqual((await desktop.readSettings(store)).lan, false);
+  assert.equal((await desktop.readSettings(store)).feed, true, "the data feed (#520) is on by default");
   assert.equal(desktop.listenHost(await desktop.readSettings(store)), "127.0.0.1");
   await desktop.writeSettings(store, { lan: true, changedBy: "owner" });
   const s = await desktop.readSettings(store);

@@ -275,6 +275,17 @@
       <div id="phonesStatus" class="status"></div>
     </div>
 
+    <!-- Desktop Grimoire only (#520): card data and prices from the owner's one-way data feed, or straight from Scryfall. -->
+    <div class="grp" id="feedGroup" hidden>
+      <div class="sec-head"><h3>Card data and prices</h3></div>
+      <div class="hint" style="margin-top:0">On: once a day Grimoire downloads card data, prices, price history and Mana Pool
+        sales counts from grimoire-tracker.com. It sends nothing about you or your shop: no account, no ID, no cards, only the
+        download itself (like any website, the server sees your internet address). Off: card data comes straight from Scryfall,
+        with no price history from other stores and no <b>Selling fast</b>. <a href="/help.html#desktop-feed">More in Help</a></div>
+      <label class="row" style="margin-top:8px"><input type="checkbox" id="feedOn"> Get card data and prices from Grimoire's data feed</label>
+      <div id="feedStatus" class="status"></div>
+    </div>
+
     <div class="grp">
     <div class="sec-head"><h3>Background jobs</h3></div>
     <div class="form-row">
@@ -318,7 +329,7 @@
       <div id="sealedStatus" class="status" style="margin-top:6px"></div>
     </div>
 
-    <div class="grp">
+    <div class="grp" id="mtgjsonGroup">
       <div class="sec-head"><h3>Price history archive (MTGJSON)</h3></div>
       <div class="hint" style="margin-top:0">History for Movers, the per-card price chart and Portfolio. <a href="/help.html#admin-prices">More in Help</a></div>
       <div class="form-row" style="margin-top:8px">
@@ -334,7 +345,7 @@
          before (BACKLOG.md #26's incident log), so it gets the same
          "Danger zone" treatment as Settings' "Erase this collection" and
          Restart below, not just a warning note next to a plain button. -->
-    <div class="callout bad" style="margin-top:0">
+    <div class="callout bad" id="mtgjsonDanger" style="margin-top:0">
       <span class="cico"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#triangle-alert></use></svg></span><div class="cbody">
         <h3>Replace price history archive</h3>
         Every day/series file on disk is deleted first, then rebuilt from MTGJSON's rolling 90-day history.

@@ -22,6 +22,9 @@ const path = require("path");
 
 let mode = "hosted";
 const on = () => mode === "desktop";
+/* The owner's server, which keeps serving the data feed (#520) whatever
+   becomes of the hosted app (#545). */
+const FEED_URL = "https://grimoire-tracker.com/feed/";
 /* config.mode as loaded: "desktop", else hosted. */
 const isDesktopConfig = raw => !!(raw && String(raw.mode || "").toLowerCase() === "desktop");
 
@@ -49,11 +52,15 @@ function defaults() {
     secureCookie: false,
     trustProxy: false,
     cards: { bulkType: "default_cards" },
-    // Price history from MTGJSON's daily file (interim, see INTERIM_HOSTS),
-    // at config.example.json's times. Selling fast's daily pull is Mana
-    // Pool's public catalog on Google's storage (~222 MB a day), not the
-    // seller's own account: off.
+    // Card data, price history and Selling fast's sales counts come from the
+    // owner's one-way data feed (#520, server/lib/feed.js), once a day from
+    // pullHourLocal. With the feed switched off in Admin, card data comes
+    // from Scryfall's default_cards and the price history is a snapshot of
+    // its prices at mtgjsonHourLocal (the slot's old name). Selling fast's
+    // own daily pull is Mana Pool's public catalog on Google's storage
+    // (~222 MB a day), not the seller's own account: off either way.
     prices: { mtgjsonHourLocal: 9, mtgjsonMinuteLocal: 30, mpSalesHourLocal: null, mpSalesTopupHours: null },
+    feed: { publish: false, url: FEED_URL, pullHourLocal: 11 },
     digest: { hourLocal: null },
     announcements: { enabled: false },
     github: { syncMinutes: null },
@@ -69,27 +76,30 @@ function init(cfg) {
 /* The API routes that only make sense on the hosted site: support tickets
    (they go to the site's owner) and the set-up of its email, GitHub and Mana
    Pool sign-in. index.js answers them 404 in desktop mode, as if they didn't
-   exist. Mana Pool's Disconnect stays: it also forgets a pasted token. */
-const HOSTED_ONLY = /^\/api\/(tickets|admin\/(tickets|email|github|manapool-app)|manapool\/oauth\/(start|callback))(\/|$)/;
+   exist. Mana Pool's Disconnect stays: it also forgets a pasted token.
+   MTGJSON's identifier map and backfill too (#520: the data feed carries the
+   price history, and MTGJSON is off the allowlist). */
+const HOSTED_ONLY = /^\/api\/(tickets|admin\/(tickets|email|github|manapool-app|mtgjson)|manapool\/oauth\/(start|callback))(\/|$)/;
 const hostedOnly = pathname => HOSTED_ONLY.test(String(pathname || ""));
 
 /* ------------------------------ outbound allowlist ------------------------------ */
-/* Card data and price history come from the owner's one-way feed (#520) in
-   the end. Until that lands, desktop mode falls back to Scryfall's bulk files
-   and MTGJSON's price files so it can be used and tested. #520 removes these. */
-const INTERIM_HOSTS = ["api.scryfall.com", "data.scryfall.io", "mtgjson.com"];
+/* Card data, price history and sales counts come from the owner's one-way
+   feed (#520). Scryfall stays for what the feed doesn't carry: a single
+   printing outside default_cards (a foreign-language one), the oracle/art
+   tag index, and card data altogether when the feed is switched off.
+   MTGJSON is gone: the feed carries the price history. */
+const SCRYFALL_HOSTS = ["api.scryfall.com", "data.scryfall.io"];
 const LOOPBACK = ["127.0.0.1", "localhost", "::1", "[::1]"];
 
 const hostOf = u => { try { return new URL(String(u)).hostname.toLowerCase(); } catch (e) { return ""; } };
 
 /* Every host this server may reach in desktop mode, from its config. The
    user's own Mana Pool (and Pitney Bowes, only when switched on in the
-   config), the feed host once #520 sets one, the interim card data hosts,
-   and this PC itself. Images come straight from Scryfall's CDN to the
-   browser, never through the server. */
+   config), the feed's host, Scryfall, and this PC itself. Images come
+   straight from Scryfall's CDN to the browser, never through the server. */
 function allowedHosts(cfg) {
   const c = cfg || {};
-  const out = new Set(LOOPBACK.concat(INTERIM_HOSTS));
+  const out = new Set(LOOPBACK.concat(SCRYFALL_HOSTS));
   const mp = c.manapool || {};
   if (mp.enabled) out.add(hostOf(mp.baseUrl || "https://api.manapool.com"));
   const pb = c.pitneyBowes || {};
@@ -107,14 +117,21 @@ const urlOf = input => (typeof input === "string" ? input
    integrations.js, mpSales.js, mailer.js, github.js and mpAuth.js all call
    it) is checked against the allowlist first. A refused one rejects at once
    with status 501 and is logged once per host. Desktop mode only. */
+/* The feed switch (#520): off, the feed's host is refused like any other
+   (unless it is this PC, as in a test). */
+let feedOff = false;
+let feedHost = "";
+function setFeedEnabled(enabled) { feedOff = !enabled; }
 function guardFetch(cfg, log) {
   const allowed = allowedHosts(cfg);
+  feedHost = hostOf(((cfg || {}).feed || {}).url || "");
   const real = globalThis.fetch;
   if (typeof real !== "function" || real.__desktopGuard) return allowed;
   const warned = new Set();
   const guarded = function (input, init) {
     const host = hostOf(urlOf(input));
-    if (!allowed.has(host)) {
+    const switchedOff = feedOff && host && host === feedHost && !LOOPBACK.includes(host);
+    if (!allowed.has(host) || switchedOff) {
       if (!warned.has(host)) { warned.add(host); if (log) log("[outbound] blocked " + (host || "an unreadable address") + " (not on the desktop allowlist)"); }
       return Promise.reject(Object.assign(new Error("Desktop Grimoire doesn't connect to " + (host || "that address") + "."),
         { status: 501, blockedHost: host }));
@@ -144,7 +161,11 @@ function isLocalRequest(req) {
 const SETTINGS_FILE = "desktop.json";
 async function readSettings(store) {
   const s = await store.readJson(store.p(SETTINGS_FILE), {}).catch(() => ({}));
-  return { lan: !!(s && s.lan), changedAt: (s && s.changedAt) || null, changedBy: (s && s.changedBy) || null };
+  return {
+    lan: !!(s && s.lan),
+    feed: !(s && s.feed === false),          // the data feed (#520): on unless switched off
+    changedAt: (s && s.changedAt) || null, changedBy: (s && s.changedBy) || null
+  };
 }
 async function writeSettings(store, patch) {
   const cur = await readSettings(store);
@@ -171,7 +192,7 @@ function lanAddresses(ifaces) {
 }
 
 module.exports = {
-  init, on, isDesktopConfig, defaults, hostedOnly, allowedHosts, guardFetch, hostOf,
+  init, on, isDesktopConfig, defaults, hostedOnly, allowedHosts, guardFetch, hostOf, setFeedEnabled,
   readSettings, writeSettings, listenHost, lanAddresses, isLocalRequest,
-  INTERIM_HOSTS, SETTINGS_FILE
+  SCRYFALL_HOSTS, FEED_URL, SETTINGS_FILE
 };

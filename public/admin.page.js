@@ -732,6 +732,42 @@
     box.disabled = false;
   }
 
+  /* ============================== Data feed (desktop, #520) ==============================
+     On: card data, prices, price history and sales counts from the owner's
+     server once a day. Off: card data straight from Scryfall. Switching
+     takes effect at once and starts the matching update. */
+  let feedPoll = null;
+  function renderFeed(d) {
+    $("feedOn").checked = !!d.on;
+    clearTimeout(feedPoll);
+    const day = iso => iso ? new Date(iso).toLocaleString() : "";
+    const busy = d.running || (d.card && d.card.building);
+    if (d.needsUpdate) UI.setStatus("feedStatus", "The data feed has moved to a newer format. Update Grimoire to keep getting card data and prices.", "err");
+    else if (busy) UI.setStatus("feedStatus", "Updating card data…", "work");
+    else if (d.on && d.error) UI.setStatus("feedStatus", "Last update failed: " + d.error + ". It tries again later.", "err");
+    else if (d.on && d.lastPullAt) UI.setStatus("feedStatus", "Last updated " + day(d.lastPullAt) + (d.pricesThrough ? "; prices through " + d.pricesThrough : "") + ".", "ok");
+    else if (d.on) UI.setStatus("feedStatus", "Not updated yet: it updates once a day.", "");
+    else UI.setStatus("feedStatus", d.card && d.card.updatedAt ? "Card data from Scryfall, as of " + day(d.card.updatedAt) + "." : "", "");
+    if (busy) feedPoll = setTimeout(loadFeed, 3000);
+  }
+  async function loadFeed() {
+    try { renderFeed(await G.api("/api/admin/desktop/feed")); }
+    catch (e) { UI.setStatus("feedStatus", e.message, "err"); }
+  }
+  async function switchFeed() {
+    const box = $("feedOn");
+    const on = box.checked;
+    const ok = await UI.confirmDialog(on
+      ? "Grimoire downloads card data, prices, price history and Mana Pool sales counts from grimoire-tracker.com once a day, starting now. Nothing about you or your shop is sent."
+      : "Grimoire stops contacting grimoire-tracker.com and rebuilds its card data from Scryfall now. Price history from other stores and Selling fast stop updating.",
+      { title: on ? "Use the data feed?" : "Turn the data feed off?", okLabel: on ? "Use the data feed" : "Turn it off" });
+    if (!ok) { box.checked = !on; return; }
+    box.disabled = true;
+    try { renderFeed(await G.api("/api/admin/desktop/feed", { method: "POST", body: { on } })); }
+    catch (e) { box.checked = !on; UI.setStatus("feedStatus", e.message, "err"); }
+    box.disabled = false;
+  }
+
   async function loadRestartStatus() {
     let m;
     try { m = await G.api("/api/meta"); } catch (e) { return; }
@@ -785,6 +821,13 @@
         $("phonesGroup").hidden = false;
         $("phonesOn").onchange = switchPhones;
         loadPhones();
+        // #520: card data and prices come from the data feed (its switch),
+        // not MTGJSON, so its archive tools and its backfill callout go.
+        $("mtgjsonGroup").hidden = true;
+        $("mtgjsonDanger").hidden = true;   // the MTGJSON backfill only: Restart stays
+        $("feedGroup").hidden = false;
+        $("feedOn").onchange = switchFeed;
+        loadFeed();
       } else {
         loadEmailConfig();
         loadGithubConfig();

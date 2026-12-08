@@ -58,6 +58,7 @@ const meta = require("./lib/meta");
 const supervisor = require("./lib/supervisor");
 const resetMailLib = require("./lib/resetMail");
 const desktop = require("./lib/desktop");
+const feed = require("./lib/feed");
 
 const ROOT = path.resolve(__dirname, "..");
 const PUBLIC = path.join(ROOT, "public");
@@ -67,7 +68,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.07-04";
+const VERSION = "2026.12.08-01";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -96,7 +97,12 @@ const DEFAULTS = {
   // Support tickets <-> GitHub issues (#40): minutes between checks of
   // linked issues; null/"off" stops the check. The repo and token are set
   // in Admin > GitHub (github.json in the data dir), not here.
-  github: { syncMinutes: 15 }
+  github: { syncMinutes: 15 },
+  // The one-way data feed (#520, server/lib/feed.js): this server publishes
+  // card data, price history (historyDays) and Selling fast's sales counts
+  // (salesDays) at /feed/ for desktop copies; ratePerHour per address.
+  // Desktop mode pulls instead (desktop.defaults()).
+  feed: { publish: true, historyDays: 90, salesDays: 30, ratePerHour: 600 }
 };
 
 function deepMerge(base, over) {
@@ -355,6 +361,10 @@ async function handle(req, res) {
   const url = new URL(req.url, "http://" + (req.headers.host || "localhost"));
   const pathname = url.pathname;
   const method = (req.method || "GET").toUpperCase();
+
+  // The public data feed (#520, server/lib/feed.js): static files for desktop
+  // copies, answered before anything reads a cookie or a session.
+  if (pathname.startsWith("/feed/")) { await feed.serve(req, res, pathname, httpu.clientIp(req, CFG)); return; }
 
   // One deliberate exemption: the daily digest's one-click unsubscribe
   // (RFC 8058). Gmail/Outlook POST to it from their own servers with no
@@ -1611,7 +1621,10 @@ route("POST", "/api/admin/tags/refresh", async ({ res }) => {
 }, { admin: true });
 
 route("POST", "/api/admin/prices/snapshot", async ({ res }) => {
-  const result = await prices.snapshot({ force: true });
+  // A desktop copy (#520) has no MTGJSON: its prices come from the data feed,
+  // or with the feed off from the card index's Scryfall prices.
+  const result = feed.pulling() ? await feed.pull({})
+    : await prices.snapshot(desktop.on() ? { force: true, source: "index" } : { force: true });
   httpu.sendJson(res, 200, result);
 }, { admin: true });
 
@@ -1714,6 +1727,32 @@ route("POST", "/api/admin/desktop/phones", async ({ req, res, user }) => {
   }
   if (cur.lan !== body.on) log("desktop mode: phones switch turned " + (body.on ? "on" : "off") + " by " + user.username);
   httpu.sendJson(res, 200, await desktopPhones());
+}, { admin: true, desktop: true });
+
+/* Desktop mode (#520): the data feed switch. On: card data, prices, price
+   history and sales counts from the owner's server. Off: card data straight
+   from Scryfall, and nothing at all is fetched from the owner's server. Takes
+   effect at once (no restart): switching starts the matching update. */
+function desktopFeed() {
+  return Object.assign({}, feed.status(), { card: cards.status() });
+}
+route("GET", "/api/admin/desktop/feed", async ({ res }) => {
+  httpu.sendJson(res, 200, desktopFeed());
+}, { admin: true, desktop: true });
+
+route("POST", "/api/admin/desktop/feed", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 1024);
+  if (typeof body.on !== "boolean") { httpu.sendError(res, 400, "Say whether to use the data feed (on: true or false)."); return; }
+  const cur = await desktop.readSettings(store);
+  if (cur.feed !== body.on) {
+    await desktop.writeSettings(store, { feed: body.on, changedBy: user.username });
+    feed.setEnabled(body.on);
+    log("desktop mode: data feed turned " + (body.on ? "on" : "off") + " by " + user.username);
+    // On: pull now. Off: rebuild the card index from Scryfall now (its
+    // meta says "feed", so the rebuild isn't skipped as unchanged).
+    (body.on ? feed.pull({}) : cards.refreshBulk({})).catch(e => log("data feed switch: update failed: " + e.message));
+  }
+  httpu.sendJson(res, 200, desktopFeed());
 }, { admin: true, desktop: true });
 
 route("POST", "/api/admin/restart/cancel", async ({ res, user }) => {
@@ -3887,7 +3926,9 @@ async function runDueJobs() {
   const day = prices.today();
 
   const cardHour = jobHour((CFG.cards || {}).refreshHourLocal);
-  if (Number.isFinite(cardHour) && new Date().getHours() >= cardHour && jobs.cardsDay !== day) {
+  // A desktop copy with the data feed on (#520) rebuilds its card index in
+  // the feed's own daily pull below instead.
+  if (Number.isFinite(cardHour) && new Date().getHours() >= cardHour && jobs.cardsDay !== day && !feed.pulling()) {
     jobs.cardsDay = day;
     await store.writeJobs(jobs);
     log("[job] daily card refresh");
@@ -3965,18 +4006,44 @@ async function runDueJobs() {
   // disk to make any sense of AllPricesToday.json. Set/printing identifiers
   // don't churn faster than the card catalog itself does, so this rides the
   // card refresh's own hour rather than getting a separate config knob.
-  if (Number.isFinite(cardHour) && now.getHours() >= cardHour && jobs.mtgjsonIdsDay !== day) {
+  // Not on a desktop copy: MTGJSON is off its allowlist since #520.
+  if (Number.isFinite(cardHour) && now.getHours() >= cardHour && jobs.mtgjsonIdsDay !== day && !desktop.on()) {
     jobs.mtgjsonIdsDay = day;
     await store.writeJobs(jobs);
     log("[job] daily MTGJSON identifier map refresh");
     try { await mtgjson.refreshIdentifiers({}); } catch (e) { log("[job] MTGJSON identifier refresh failed: " + e.message); }
   }
 
-  if (mtgjsonDue && jobs.pricesDay !== day && cards.ready) {
+  // A desktop copy (#520): with the feed on, its price days come from the
+  // feed's pull below; with it off, from the card index's Scryfall prices.
+  if (mtgjsonDue && jobs.pricesDay !== day && cards.ready && !feed.pulling()) {
     jobs.pricesDay = day;
     await store.writeJobs(jobs);
     log("[job] daily price snapshot");
-    try { await prices.snapshot({}); } catch (e) { log("[job] price snapshot failed: " + e.message); }
+    try { await prices.snapshot(desktop.on() ? { source: "index" } : {}); } catch (e) { log("[job] price snapshot failed: " + e.message); }
+  }
+
+  // The data feed's daily pull (#520, desktop copies with the feed on): card
+  // index, price days and Selling fast's sales days from the owner's server,
+  // from feed.pullHourLocal (the owner's server has the day's prices by
+  // then), or straight away on a copy that has never pulled. Counts as the
+  // day's price snapshot for the notification pass below.
+  const pullHour = jobHour((CFG.feed || {}).pullHourLocal);
+  if (feed.pulling() && jobs.feedDay !== day && (!jobs.feedDay || (Number.isFinite(pullHour) && now.getHours() >= pullHour))) {
+    const firstPull = !jobs.feedDay;
+    jobs.feedDay = day;
+    await store.writeJobs(jobs);
+    log("[job] daily data feed pull");
+    try {
+      await feed.pull({});
+      jobs.pricesDay = day;
+      await store.writeJobs(jobs);
+    } catch (e) {
+      log("[job] data feed pull failed: " + e.message);
+      // A copy that has never had the feed tries again on the next tick
+      // (ten minutes) rather than tomorrow; others wait for tomorrow.
+      if (firstPull) { delete jobs.feedDay; await store.writeJobs(jobs); }
+    }
   }
 
   // Same daily slot as the Manapool singles price overlay above - the sealed
@@ -4062,6 +4129,14 @@ async function runDueJobs() {
       try { await mpActivity.asJob("Selling fast sales check", () => mpSales.topup(creds)); } catch (e) { log("[job] Manapool sales top-up failed: " + e.message); }
     }
   } else mpSales.setTopupMode(false, "The cap top-up is turned off on this server, so sales are collected once a day.");
+
+  // The data feed's publish side (#520, the owner's server): last, after
+  // whatever card rebuild, price snapshot or sales pull this tick ran. Each
+  // tick it rebuilds only the parts that changed (usually nothing), and
+  // never during a card rebuild or the sales pull. Not a jobs.json job.
+  if (feed.publishing()) {
+    try { await feed.publishDue(); } catch (e) { log("[job] data feed build failed: " + e.message); }
+  }
 }
 
 /* The Manapool login the Selling fast cap top-up polls with: the first
@@ -4207,6 +4282,8 @@ async function main() {
 
   prices.init(CFG, { log: tagLog("prices") });
   mpSales.init(CFG, { log: tagLog("mpSales") });
+  // Before cards.init: a desktop copy's first card download comes from the feed (#520).
+  await feed.init(CFG, { log: tagLog("feed") });
   await mtgjson.init(CFG, { log: tagLog("mtgjson") });
   auditStore.init(CFG);
   digest.init({ store, prices, audit: auditStore, mailer, cards, orgs, cfg: CFG, log: tagLog("digest") });

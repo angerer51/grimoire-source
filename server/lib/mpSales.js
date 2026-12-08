@@ -1041,6 +1041,79 @@ function coverageFor(meta, today) {
   };
 }
 
+/* ---------- The data feed (#520, server/lib/feed.js) ----------
+   The owner's server publishes its daily sales counts (mp_sale_days with
+   each printing's name, set and number; nothing of mp_seen or mp_capped),
+   and a desktop copy, which never downloads Mana Pool's catalog, files them
+   here as its own, so Selling fast reads the same tables either way. */
+let feedStmts = null;
+function feedSt() {
+  const s = stmts();
+  if (feedStmts && feedStmts.db === s.db) return feedStmts;
+  feedStmts = {
+    db: s.db,
+    page: s.db.prepare(`SELECT d.pid AS pid, p.sid AS sid, p.name AS name, p.set_code AS setCode, p.number AS number,
+        d.copies AS copies, d.sales AS sales, d.capped AS capped, d.avail AS avail
+      FROM mp_sale_days d JOIN mp_printings p ON p.pid = d.pid WHERE d.day = ? AND d.pid > ? ORDER BY d.pid LIMIT ?`),
+    dropDay: s.db.prepare("DELETE FROM mp_sale_days WHERE day = ?"),
+    setDay: s.db.prepare(`INSERT INTO mp_sale_days (pid, day, copies, sales, capped, avail) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(pid, day) DO UPDATE SET copies = excluded.copies, sales = excluded.sales, capped = excluded.capped, avail = excluded.avail`)
+  };
+  return feedStmts;
+}
+/* What the publish side needs to know: has a catalog run at all, what has
+   changed since (lastIngestMs), and the window's last day. */
+function feedMeta() {
+  if (!prices.dbHandle()) return null;
+  const meta = readMeta();
+  if (!Number(meta.lastCatalogMs)) return null;
+  return {
+    historySince: meta.historySince || null,
+    lastCatalogMs: Number(meta.lastCatalogMs),
+    lastIngestMs: Number(meta.lastIngestMs) || Number(meta.lastCatalogMs),
+    dataDay: dataDay(meta)
+  };
+}
+/* One day's rows, a page at a time: [sid, name, set, number, copies, sales,
+   capped, avail], with the last pid to continue after. */
+function feedDayPage(day, afterPid, limit) {
+  const rows = feedSt().page.all(day, Number(afterPid) || 0, limit || 5000);
+  return {
+    last: rows.length ? rows[rows.length - 1].pid : null,
+    rows: rows.map(r => [r.sid, r.name, r.setCode, r.number, r.copies, r.sales, r.capped ? 1 : 0, r.avail == null ? null : r.avail])
+  };
+}
+/* A desktop copy: the feed's rows for `day` replace whatever this day held. */
+function importFeedDay(day, rows) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) throw new Error("bad day " + day);
+  const s = stmts();
+  if (repairedDb !== s.db) throw new Error("the sales history repair (#354) is waiting for another transaction - try again later");
+  const f = feedSt();
+  const int = v => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0);
+  let n = 0;
+  txn(() => {
+    f.dropDay.run(day);
+    for (const r of rows || []) {
+      if (!Array.isArray(r) || typeof r[0] !== "string" || !r[0]) continue;
+      const pid = Number(s.upsertPrinting.get(r[0], r[1] || null, r[2] || null, r[3] == null ? null : String(r[3])).pid);
+      f.setDay.run(pid, day, int(r[4]), int(r[5]), r[6] ? 1 : 0, r[7] == null ? null : int(r[7]));
+      n++;
+    }
+  });
+  cache = null;
+  soldMemo = null;
+  return n;
+}
+/* After a desktop copy imported the feed's days: where its history starts,
+   the catalog date its windows end on, and a new cache key. Then the usual
+   retention. */
+function setFeedMeta(o) {
+  if (o.historySince) setMeta("historySince", o.historySince);
+  if (o.lastCatalogMs) setMeta("lastCatalogMs", o.lastCatalogMs);
+  setMeta("lastIngestMs", Date.now());
+  prune();
+}
+
 function status() {
   const meta = readMeta();
   let lastRun = null, lastTopup = null;
@@ -1051,6 +1124,7 @@ function status() {
 
 module.exports = {
   init, refreshCatalog, topup, topupCandidates, setTopupMode, sellingFast, sellingSearch, soldFor, attachSold, soldByKey, restockFor, RESTOCK_TOP_N, dataKey, daysLeftFor, status, prune, stop, busy,
+  feedMeta, feedDayPage, importFeedDay, setFeedMeta, readMeta,
   // exposed for tests
   beginRun, streamDataArray, localDay, saleDay, repairHistory, CAP, RECOUNT_CLEAN_DAY
 };

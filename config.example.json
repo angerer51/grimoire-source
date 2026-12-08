@@ -47,6 +47,13 @@
     "syncMinutes": 15
   },
 
+  "feed": {
+    "publish": true,
+    "historyDays": 90,
+    "salesDays": 30,
+    "ratePerHour": 600
+  },
+
   "manapool": {
     "enabled": false,
     "baseUrl": "https://manapool.com/api/v1/",

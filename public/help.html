@@ -639,6 +639,10 @@
       <div data-desktop-only hidden>
       <h3 id="desktop-phones">Phones on this Wi-Fi (Grimoire on your own computer)</h3>
       <p>The desktop version of Grimoire opens on your computer only. To use <a href="#warehouse-mode">Warehouse Mode</a> on phones or tablets, tick <b>Let phones on this Wi-Fi connect</b> under <b>Admin → System</b>. Grimoire restarts (a few seconds), then shows a QR code: scan it with a phone on the same Wi-Fi, and sign in. Untick it to go back to this computer only. If Windows asks whether to let Grimoire use the network, allow it on private networks, or phones can't reach it. The desktop version has no support tickets, sends no email, and connects to nothing but Mana Pool and the card and price data it needs.</p>
+      <h3 id="desktop-feed">Card data and prices (Grimoire on your own computer)</h3>
+      <p>The desktop version gets its card data, prices, price history and Mana Pool sales counts (for <b>Selling fast</b>) from grimoire-tracker.com, once a day. The data only comes to you: Grimoire sends nothing about you or your shop, no account, no ID and no list of your cards, only the download itself. Like any website, the server sees your internet address, and only to stop anyone downloading too often. When nothing has changed since the day before, almost nothing is downloaded. Card pictures still load from Scryfall.</p>
+      <p>To turn it off, untick <b>Get card data and prices from Grimoire's data feed</b> under <b>Admin → System</b>. Grimoire then stops contacting grimoire-tracker.com and gets card data straight from Scryfall instead. Its price history then holds only Scryfall's TCGplayer prices, from that day on, and <b>Selling fast</b> stops updating. Tick it again to go back.</p>
+      <p>If Grimoire says the data feed has moved to a newer format, update Grimoire: until then card data and prices stay as they were.</p>
       <h3 id="desktop-recovery">Forgot your password? (Grimoire on your own computer)</h3>
       <p>The desktop version sends no email, so there's no reset link. Instead:</p>
       <ul class="deflist">
@@ -868,6 +872,12 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.08-01</span><span class="ce-date">Dec 8, 2026</span></div>
+      <ul>
+        <li>New: Grimoire on your own computer gets its card data, prices, price history and <b>Selling fast</b> sales counts once a day from grimoire-tracker.com. Nothing about you or your shop is sent. A switch under <b>Admin → System</b> turns it off and goes back to Scryfall.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.07-04</span><span class="ce-date">Dec 7, 2026</span></div>
       <ul>
