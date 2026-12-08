@@ -319,12 +319,25 @@
         <li>You come back to Settings, which says <b>Connected</b>.</li>
       </ol>
       <ul class="deflist">
-        <li><b>Disconnect</b> (same place) ends the connection on both sides. You can also end it on Mana Pool, under <b>Integrations → Connected apps</b>. Either way, Grimoire stops reading your orders and changing your listings until you connect again; your listings on Mana Pool stay as they are.</li>
+        <li><b>Disconnect and erase</b> (same place) ends the connection on both sides and deletes the sign-in Grimoire kept for you. Grimoire asks first. You can also end it on Mana Pool, under <b>Integrations → Connected apps</b>; check there afterwards to be sure Grimoire is gone. Either way, Grimoire stops reading your orders and changing your listings until you connect again; your listings on Mana Pool, and the orders and sales already in Grimoire, stay as they are.</li>
         <li><b>Reconnect Mana Pool</b>: if Mana Pool ends the connection (you removed it there, or it went unused for about a month), every page shows a reminder and the button says <b>Reconnect Mana Pool</b>. Press it and allow again.</li>
         <li><b>Another app manages your Mana Pool listings</b>: Mana Pool lets only one tool change a seller's listings. If another tool already does, Grimoire asks again without that permission (or, if Mana Pool just says no, Settings offers <b>Connect without listing changes</b>) and connects for orders, shipping and purchases only. Push and Delist on Listings and Bulk Price are then greyed out with that reason.</li>
         <li><b>Still on an old access token?</b> Accounts that pasted an email and access token before get a reminder on every page with the date the old token stops working, seven days after the switch. Connect before then. Connecting deletes the old token at once; after the date it's deleted anyway, and Mana Pool features stop until you connect.</li>
         <li>If <b>Connect Mana Pool</b> is greyed out, an administrator must first switch Mana Pool on and set up Grimoire's Mana Pool app (<a href="#admin-manapool">Admin → Mana Pool</a>).</li>
       </ul>
+      <h3 id="selling-activity">What Grimoire did with your Mana Pool</h3>
+      <p><b>Settings → Integrations</b> lists, under <b>Mana Pool activity</b>, every call Grimoire made to Mana Pool with your connection, newest first:</p>
+      <ul class="deflist">
+        <li><b>When</b>: the time. Calls that repeat (the same thing, started the same way, with the same result) are counted on one row, like <i>Read your orders ×24</i>, with the first and last time.</li>
+        <li><b>What</b>: in plain words, like <i>Read your orders</i>, <i>Changed 12 listings</i> or <i>Marked an order shipped</i>. <i>Renewed the connection</i> is Grimoire's sign-in being refreshed, about once an hour while it's in use.</li>
+        <li><b>Started by</b>: you (or a teammate, by name) on a page, the store's kiosk, or a scheduled job by name, like <i>Scheduled job: Price changes</i>.</li>
+        <li><b>Result</b>: <b>OK</b>; an ordinary answer that isn't a problem, like <b>Not listed</b> (a card you sold that had no Mana Pool listing) or <b>Already done</b> (Mana Pool already had the order as shipped); or, in red, the error Mana Pool answered with (<b>Error 500</b>), <b>Timed out</b> or <b>No answer</b>.</li>
+      </ul>
+      <p>It never shows or keeps what was sent or received, your tokens, or anything about your buyers. It keeps 90 days, or the newest 5,000 rows if that's fewer. Mana Pool's public price lists, which Grimoire reads without your connection, aren't on it.</p>
+      <div data-desktop-only hidden>
+      <h3 id="selling-connect-desktop">Grimoire on your own computer</h3>
+      <p>The desktop version of Grimoire talks to Mana Pool straight from your computer, with your own access token. Get an access token from your Mana Pool seller account, then in <b>Settings → Integrations</b> enter the email you sign in to Mana Pool with and the token, and press <b>Save Mana Pool</b>. <b>Test Mana Pool</b> checks it. The token stays on your computer, is only ever sent to Mana Pool, and keeps working until you change it or press <b>Disconnect and erase</b>, which deletes it from Grimoire. The token itself still works on Mana Pool until you delete it there, in your Mana Pool seller account.</p>
+      </div>
       <h3>Three pages, three jobs</h3>
       <ul class="deflist">
         <li><b>Inventory → Storefront</b> (<a href="#inventory-grid">§5</a>): change one listing's quantity by hand. <b>+</b> lists a copy from a <a href="#locations">sell-from location</a>. If every copy is in another location, <b>+</b> sends nothing and tells you how many are still listed there.</li>
@@ -623,6 +636,16 @@
       <p>Sellers connect through an app registered on Mana Pool for Grimoire (on Mana Pool: <b>Register integrator app</b>). The tab shows the exact <b>redirect URI</b> and the <b>scopes</b> to enter there. Mana Pool shows the <b>client secret</b> once: paste it with the <b>client ID</b> into this tab and press <b>Save</b>. The secret is stored encrypted and never shown again. The first save starts the seven days in which accounts still on an old pasted access token are reminded to reconnect; the tab shows the date their old tokens stop working.</p>
       <h3 id="admin-prices">Prices and price history</h3>
       <p>The <b>card price source</b> sets where current prices come from. Switching applies at once. The <b>price history archive</b> (MTGJSON) feeds Movers, the price chart and Portfolio, for five vendors. The <b>sealed product catalog</b> is the list of sealed products Manapool tracks.</p>
+      <div data-desktop-only hidden>
+      <h3 id="desktop-phones">Phones on this Wi-Fi (Grimoire on your own computer)</h3>
+      <p>The desktop version of Grimoire opens on your computer only. To use <a href="#warehouse-mode">Warehouse Mode</a> on phones or tablets, tick <b>Let phones on this Wi-Fi connect</b> under <b>Admin → System</b>. Grimoire restarts (a few seconds), then shows a QR code: scan it with a phone on the same Wi-Fi, and sign in. Untick it to go back to this computer only. If Windows asks whether to let Grimoire use the network, allow it on private networks, or phones can't reach it. The desktop version has no support tickets, sends no email, and connects to nothing but Mana Pool and the card and price data it needs.</p>
+      <h3 id="desktop-recovery">Forgot your password? (Grimoire on your own computer)</h3>
+      <p>The desktop version sends no email, so there's no reset link. Instead:</p>
+      <ul class="deflist">
+        <li><b>The owner</b>: when you create the first account, Grimoire shows a <b>recovery code</b> once. Write it down or print it, and keep it away from the computer. If you forget your password, press <b>Forgot password?</b> on the sign-in page <i>on the computer Grimoire runs on</i> (it isn't offered on phones), enter the code and a new password. Your other devices are signed out, two-factor sign-in stays on if you use it, and the old code stops working: Grimoire shows you a new one to write down. Make a new code any time under <b>Settings → Account → Recovery code</b> (it asks for your password and replaces the old code).</li>
+        <li><b>Staff</b>: the owner (or another administrator) presses <b>Set a new password</b> on their row under <b>Admin → Accounts</b>, and tells them the new password. They're signed out everywhere and can change it in <b>Settings</b>.</li>
+      </ul>
+      </div>
       <p class="hint">Installing, config.json, HTTPS and backups are in the project README.</p>
       <p class="doc-backtop"><a href="#top">↑ Back to top</a></p>
     </section>
@@ -845,6 +868,32 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.07-04</span><span class="ce-date">Dec 7, 2026</span></div>
+      <ul>
+        <li>Fixed: glossary words in table headers now only show a preview on hover or tap, in every table, instead of jumping to the Help glossary when clicked.</li>
+      </ul>
+    </div>
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.07-03</span><span class="ce-date">Dec 7, 2026</span></div>
+      <ul>
+        <li>New: <b>Settings → Integrations</b> lists your <b>Mana Pool activity</b>: every call Grimoire made to Mana Pool with your connection, when, what it did in plain words, who or which scheduled job started it, and whether it worked. It keeps 90 days and never shows what was sent, your tokens or anything about your buyers.</li>
+        <li>Changed: Mana Pool's <b>Disconnect</b> is now <b>Disconnect and erase</b>: it ends the connection, deletes the sign-in (or saved access token) Grimoire kept, and says where to check on Mana Pool.</li>
+      </ul>
+    </div>
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.07-02</span><span class="ce-date">Dec 7, 2026</span></div>
+      <ul>
+        <li>New: when Manapool refunds or replaces an order after you shipped it, <b>Fetch orders</b> now notices (it re-checks orders from the last 60 days). The shipped ticket says "Refunded $X on &lt;date&gt;", and <b>Accounting</b> shows the refund on the day it happened, under <b>Refunds</b>, with its own line you can open. The shipping you paid stays a cost, and the cards are not put back in stock.</li>
+      </ul>
+    </div>
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.07-01</span><span class="ce-date">Dec 7, 2026</span></div>
+      <ul>
+        <li>Changed: <b>Receive</b>'s add list no longer piles up cards you already added. <b>Already mine</b> shows one line, "14 cards added · $86.20", with a <b>Show list</b> button to see them.</li>
+        <li>Improved: a card that failed to add stays on screen with its error, with <b>Fix</b> (puts it back in the form to correct) and <b>Dismiss</b>. <b>Undo</b> and <b>Redo</b> keep the count right.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.05-02</span><span class="ce-date">Dec 5, 2026</span></div>
       <ul>

@@ -32,19 +32,19 @@
       <!-- ===================== Account ===================== -->
       <section>
         <div class="sec-head"><h2>Account</h2><span class="muted" id="acctWho"></span></div>
-        <div class="form-row">
+        <div class="form-row" data-hosted-only>
           <label style="flex:1;min-width:220px">Recovery email <input id="acctEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
           <button id="emailSave" class="small" style="align-self:end">Save email</button>
         </div>
-        <div class="hint" style="margin-top:0">Used for "Forgot password?" on the sign-in page and for the daily digest
+        <div class="hint" style="margin-top:0" data-hosted-only>Used for "Forgot password?" on the sign-in page and for the daily digest
           below. Leave blank to go without either.</div>
-        <div class="form-row" style="margin-top:12px;align-items:center">
+        <div class="form-row" style="margin-top:12px;align-items:center" data-hosted-only>
           <label class="row"><input type="checkbox" id="digestOn"> <svg class=ic aria-hidden=true><use href=/icons/sprite.svg#mail></use></svg> Daily digest email</label>
           <span class="spacer"></span>
           <button id="digestPreview" class="small ghost" type="button">Preview yesterday's</button>
           <button id="digestTest" class="small" type="button">Email me one now</button>
         </div>
-        <div class="hint" id="digestHint" style="margin-top:0">Each morning: what you did in Grimoire the day before, how your
+        <div class="hint" id="digestHint" style="margin-top:0" data-hosted-only>Each morning: what you did in Grimoire the day before, how your
           collection moved, watch-list targets hit, and what's new in the app. Skipped on days with nothing to say.</div>
         <div id="notifications" style="margin-top:12px">
           <div class="form-row" style="margin:0;align-items:center"><span><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#bell></use></svg> <b>Notifications</b> <span class="muted">(the bell at the top of every page)</span></span></div>
@@ -73,6 +73,14 @@
         </div>
         <div class="hint" style="margin-top:0">Asks for a 6-digit code from an authenticator app (Google Authenticator,
           1Password, Authy…) after your password, so a stolen password alone can't get in.</div>
+        <!-- Desktop Grimoire (#519): an administrator's way back in without email. -->
+        <div class="form-row" style="margin-top:14px;align-items:center" id="rcRow" hidden>
+          <span><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#lock></use></svg> <b>Recovery code</b> <span id="rcStatus" class="muted"></span></span>
+          <span class="spacer"></span>
+          <button id="rcNew" class="small" type="button">Make a new recovery code</button>
+        </div>
+        <div class="hint" id="rcHint" style="margin-top:0" hidden>If you forget your password, <b>Forgot password?</b> on the sign-in
+          page asks for this code, on this computer only. A new code replaces the old one. <a href="/help.html#desktop-recovery">More in Help</a></div>
         <div id="acctStatus" class="status"></div>
       </section>
 
@@ -218,15 +226,37 @@
             <span class="cico"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#triangle-alert></use></svg></span>
             <div class="cbody"><h3>Reconnect Mana Pool</h3><span id="mpGraceText"></span></div>
           </div>
+          <!-- Desktop Grimoire (#519): the seller's own email + access token, pasted once. -->
+          <div class="row" id="mpPasteRow" style="margin-top:8px" hidden>
+            <label style="flex:1">Mana Pool email <input id="mpEmail" type="email" autocomplete="off" placeholder="e.g. you@example.com"></label>
+            <label style="flex:1">Access token <input id="mpToken" type="password" autocomplete="off" placeholder="leave blank to keep the saved token"></label>
+          </div>
           <div class="form-row" style="margin-top:8px">
             <button id="mpConnect" class="small primary"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#link></use></svg> <span id="mpConnectLabel">Connect Mana Pool</span></button>
+            <button id="mpSave" class="small primary" hidden><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#link></use></svg> Save Mana Pool</button>
             <button id="mpConnectNoInv" class="small" hidden>Connect without listing changes</button>
-            <button id="mpDisconnect" class="small danger" hidden>Disconnect</button>
+            <button id="mpDisconnect" class="small danger" hidden>Disconnect and erase</button>
             <button id="testMp" class="small ghost">Test Mana Pool</button>
           </div>
-          <div class="hint" style="margin-top:6px">Connect opens Mana Pool's own page, where you sign in and approve what Grimoire
-            may do. Grimoire never sees your Mana Pool password. Disconnect here, or on Mana Pool under
+          <div class="hint" style="margin-top:6px" id="mpHintSignIn">Connect opens Mana Pool's own page, where you sign in and approve what Grimoire
+            may do. Grimoire never sees your Mana Pool password. Disconnect and erase here, or disconnect on Mana Pool under
             <b>Integrations → Connected apps</b>. <a href="/help.html#selling-connect">More in Help</a></div>
+          <div class="hint" style="margin-top:6px" id="mpHintPaste" hidden>Get an access token from your Mana Pool seller
+            account and paste it here. It stays on this computer and is only ever sent to Mana Pool.
+            <a href="/help.html#selling-connect-desktop">More in Help</a></div>
+
+          <!-- #515: every call Grimoire made with this account's Mana Pool access. -->
+          <div class="grp mp-activity" id="mpActGrp" hidden>
+            <div class="sec-head"><h3>Mana Pool activity</h3>
+              <button id="mpActReload" class="small ghost" title="Reload activity" aria-label="Reload activity"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#refresh-cw></use></svg></button>
+            </div>
+            <div class="hint">Every call Grimoire made to Mana Pool with your connection, newest first. Kept for 90 days. <a href="/help.html#selling-activity">More in Help</a></div>
+            <table class="list" id="mpActTable">
+              <thead><tr><th>When</th><th>What</th><th class="hide-sm">Started by</th><th>Result</th></tr></thead>
+              <tbody id="mpActBody"></tbody>
+            </table>
+            <div class="form-row" id="mpActMore" hidden><span class="hint" id="mpActMoreText"></span> <button id="mpActMoreBtn" class="small">Show 100 more</button></div>
+          </div>
         </div>
 
         <div class="move-box" style="margin-top:10px">

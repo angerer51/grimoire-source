@@ -1629,8 +1629,9 @@ window.UI = (function () {
       "<h3>" + esc(o.title || "") + "</h3>" +
       '<label style="margin-top:2px">' + esc(message) +
         // opts.password: a masked "confirm it's you" field, so a password
-        // manager can fill it and it never shows on screen.
-        '<input id="promptInput" ' + (o.password ? 'type="password" autocomplete="current-password"' : 'autocomplete="off"') +
+        // manager can fill it and it never shows on screen. opts.password "new":
+        // a new password for someone else, which a manager mustn't fill (#519).
+        '<input id="promptInput" ' + (o.password ? 'type="password" autocomplete="' + (o.password === "new" ? "new-password" : "current-password") + '"' : 'autocomplete="off"') +
         ' placeholder="' + esc(o.placeholder || "") + '"></label>' +
       '<div class="modal-actions" style="margin-top:12px"><span class="spacer"></span>' +
         '<button id="promptCancelBtn" class="ghost">Cancel</button>' +
@@ -4225,6 +4226,8 @@ window.UI = (function () {
                  who had an account before it (owner, on #455: 30 days).
        audience  a WHATS_NEW_AUDIENCE key
        title, summary (one sentence, for the Help list)
+       hosted    optional: true for a tutorial about something only the hosted
+                 site has; desktop Grimoire (#519) never shows or lists it
        steps     2-4 of { img, w, h, alt, text }: a WebP under /img/ (from
                  tools/screenshot.js on a scratch server, never live data)
                  and a sentence or two. */
@@ -4271,7 +4274,7 @@ window.UI = (function () {
           alt: "Movers with a Portfolio tab open: the Portfolio value chart with Vendor and Range picks above it.",
           text: "The portfolio value chart is now the Portfolio tab on Movers, with its own Vendor and Range picks. Vendor is the same setting as on the Movers tab, so changing one changes the other." }
       ] },
-    { id: "mp-connect", released: "2026-11-20", audience: "manapoolApp",
+    { id: "mp-connect", released: "2026-11-20", audience: "manapoolApp", hosted: true,
       title: "Connect Mana Pool with its own sign-in",
       summary: "Grimoire now connects to Mana Pool through Mana Pool's own sign-in page instead of a pasted access token. Old tokens stop working seven days after the switch.",
       steps: [
@@ -4298,6 +4301,17 @@ window.UI = (function () {
         { img: "/img/whats-new-rule-presets-3.webp", w: 1030, h: 509,
           alt: "The rule with the pasted conditions added as a new group under the first two, with Copy group and a delete button on the group's bar.",
           text: "Add as a group puts the copied conditions in a group of their own, which counts as one more condition. Presets ask the same question when the rule isn't empty." }
+      ] },
+    { id: "mp-activity", released: "2026-12-07", audience: "manapool",
+      title: "See what Grimoire did on your Mana Pool",
+      summary: "Settings, Integrations lists every call Grimoire made to Mana Pool with your connection, and Disconnect and erase deletes the connection Grimoire keeps.",
+      steps: [
+        { img: "/img/whats-new-mp-activity-1.webp", w: 726, h: 530,
+          alt: "Settings, Integrations tab: Mana Pool connected, then a Mana Pool activity table with When, What, Started by and Result columns, such as Read your orders ×10 by You, on Order Fulfillment, OK, and Marked an order shipped, Error 500.",
+          text: "Settings, Integrations tab now has Mana Pool activity: every call Grimoire made to Mana Pool with your connection, newest first. Each row says what it did in plain words, who or which scheduled job started it, and whether it worked. Repeats share one row, like ×10. It never keeps what was sent, your tokens or anything about your buyers." },
+        { img: "/img/whats-new-mp-activity-2.webp", w: 460, h: 238,
+          alt: "A Disconnect and erase Mana Pool? question saying what is deleted and where to check on Mana Pool, with Cancel and Disconnect and erase buttons.",
+          text: "Disconnect is now Disconnect and erase: it ends the connection and deletes the sign-in Grimoire kept for you. It asks first, and says where to check on Mana Pool that Grimoire is gone." }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */
@@ -4416,7 +4430,7 @@ window.UI = (function () {
   async function whatsNewOnLoad() {
     try {
       if (!G.me || location.pathname === "/tutorial.html") return;
-      const due = whatsNewDue(WHATS_NEW, G.pref("whatsNewDone"), G.me.createdAt);
+      const due = whatsNewDue(whatsNewHere(), G.pref("whatsNewDone"), G.me.createdAt);
       if (!due.length) return;
       const asked = new Map(), fits = [];
       for (const t of due) {
@@ -4429,9 +4443,11 @@ window.UI = (function () {
       if (fits.length) await playWhatsNew(fits, { must: true, onDone: t => markWhatsNewDone(t.id) });
     } catch (e) { console.error(e); }
   }
+  // The tutorials for this kind of server: desktop Grimoire (#519) skips hosted-only ones.
+  const whatsNewHere = () => WHATS_NEW.filter(t => !(t.hosted && G.desktop));
   /* For Help's list (newest first) and its Replay buttons. */
   const whatsNew = {
-    list: () => WHATS_NEW.slice().reverse().map(t => ({ id: t.id, title: t.title, summary: t.summary, released: t.released, steps: t.steps.length })),
+    list: () => whatsNewHere().reverse().map(t => ({ id: t.id, title: t.title, summary: t.summary, released: t.released, steps: t.steps.length })),
     replay: id => {
       const t = WHATS_NEW.find(x => x.id === id);
       return t ? playWhatsNew([t], { onDone: x => markWhatsNewDone(x.id) }) : Promise.resolve();
@@ -4509,6 +4525,11 @@ window.UI = (function () {
     // ones shown (they start hidden in the markup).
     document.querySelectorAll("[data-full-only]").forEach(el => { if (G.simpleMode) el.hidden = true; });
     document.querySelectorAll("[data-simple-only]").forEach(el => { el.hidden = !G.simpleMode; });
+    // #519: [data-hosted-only] is something only the hosted site has (email,
+    // support tickets...): hidden in desktop Grimoire. [data-desktop-only]
+    // (Help's desktop sections) starts hidden and shows only there.
+    document.querySelectorAll("[data-hosted-only]").forEach(el => { if (G.desktop) el.hidden = true; });
+    document.querySelectorAll("[data-desktop-only]").forEach(el => { el.hidden = !G.desktop; });
     if (document.documentElement && document.documentElement.classList) document.documentElement.classList.toggle("simple-mode", !!G.simpleMode);
     // #325: the same plain page names in the tab title and the page heading.
     if (G.simpleMode && NAV_SIMPLE_LABELS[location.pathname]) {

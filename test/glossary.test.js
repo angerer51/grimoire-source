@@ -93,7 +93,7 @@ test("every term has a unique id, a short plain definition and links to its own 
 });
 
 /* ---------- skip rules ---------- */
-test("text is linked in page copy, headings and column headers", () => {
+test("text is linked in page copy, headings and column headers (headers preview-only)", () => {
   const root = el("main", {}, [
     el("p", { class: "page-intro" }, ["Move each stack to a new location."]),
     el("h2", {}, ["Your stacks"]),
@@ -101,7 +101,7 @@ test("text is linked in page copy, headings and column headers", () => {
   ]);
   const { n, out } = link(root);
   assert.equal(n, 4);
-  assert.equal(out, "Move each [stack] to a new [location].Your [stacks][Location]");
+  assert.equal(out, "Move each [stack] to a new [location].Your [stacks]{Location}");
 });
 
 test("never linked: buttons, inputs, selects, links, nav, header, code, titles", () => {
@@ -171,11 +171,11 @@ test("a form label gets a preview-only span, never a link, so its checkbox still
   assert.ok(span && !span.hasAttribute("href") && !span.hasAttribute("tabindex") && span.getAttribute("data-gloss") === "simple-mode");
 });
 
-test("a sortable column header gets a preview-only span; a plain header gets a link", () => {
+test("any table column header gets a preview-only span, sortable or not", () => {
   const sortable = el("table", { "data-sort": "" }, [el("thead", {}, [el("tr", {}, [el("th", {}, ["Location"])])])]);
   assert.equal(link(el("main", {}, [sortable])).out, "{Location}");
   const plain = el("table", {}, [el("thead", {}, [el("tr", {}, [el("th", {}, ["Location"])])])]);
-  assert.equal(link(el("main", {}, [plain])).out, "[Location]");
+  assert.equal(link(el("main", {}, [plain])).out, "{Location}");
 });
 
 test("link(el) on text inside a link (a dashboard tile) gives preview-only spans; the page scan still skips links", () => {

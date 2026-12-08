@@ -8,6 +8,7 @@
    `store.readEmailConfig()` returns them already unsealed. */
 
 const { fetchRetry } = require("./fetchRetry");
+const desktop = require("./desktop");
 
 const RESEND_URL = "https://api.resend.com/emails";
 
@@ -63,11 +64,13 @@ async function sendResendMail(cfg, { to, subject, html, text, headers, bcc, time
 /* configured() lets a caller check "is email set up at all" without needing
    its own readEmailConfig() call and without ever touching the raw key. */
 async function configured(store) {
+  if (desktop.on()) return false;   // #519: desktop Grimoire sends no email
   const cfg = await store.readEmailConfig();
   return !!(cfg.provider && cfg.apiKey && cfg.from);
 }
 
 async function send(store, msg) {
+  if (desktop.on()) throw Object.assign(new Error("Desktop Grimoire doesn't send email."), { status: 503 });
   const cfg = await store.readEmailConfig();
   if (!cfg.provider || !cfg.apiKey || !cfg.from) {
     const e = new Error("Email is not configured on this server yet.");

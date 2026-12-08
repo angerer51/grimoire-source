@@ -27,6 +27,7 @@
    Both are off by default. Nothing else in Grimoire depends on either. */
 
 const { fetchRetry } = require("./fetchRetry");
+const mpActivity = require("./mpActivity");
 
 let cfg = { manapool: {}, pitneyBowes: {} };
 let logger = m => console.log("[integrations] " + m);
@@ -154,16 +155,42 @@ async function mpHeaders(creds, stale) {
 }
 /* Every Mana Pool API call goes through here. A 401 on a sign-in's access
    token (ended early on Mana Pool's side) gets one fresh token and one more
-   try: a 401 means the request wasn't carried out, so a write is safe to resend. */
+   try: a 401 means the request wasn't carried out, so a write is safe to resend.
+   #515: each call lands in the account's Mana Pool activity (mpActivity.js);
+   test/mpActivity.test.js fails if a call goes around this. */
 async function mpJson(creds, url, opts) {
+  const o = opts || {};
+  // A refused renewal here is in the activity already (mpAuth), and no call went out.
   const headers = await mpHeaders(creds);
+  let failed = null;
   try {
-    return await jsonRequest(url, Object.assign({}, opts, { headers }));
-  } catch (e) {
-    if (!(e.upstream === 401 && creds.oauth)) throw e;
-    const stale = String(headers.Authorization || "").slice("Bearer ".length);
-    return jsonRequest(url, Object.assign({}, opts, { headers: await mpHeaders(creds, stale) }));
+    try {
+      return await jsonRequest(url, Object.assign({}, opts, { headers }));
+    } catch (e) {
+      if (!(e.upstream === 401 && creds.oauth)) throw e;
+      failed = e;   // stays the result if no fresh token can be had
+      const stale = String(headers.Authorization || "").slice("Bearer ".length);
+      const fresh = await mpHeaders(creds, stale);
+      failed = null;
+      return await jsonRequest(url, Object.assign({}, opts, { headers: fresh }));
+    }
+  } catch (e) { failed = failed || e; throw e; } finally {
+    mpActivity.record(creds.userId, mpActivity.actionKey(mpPathKey(url), o.method),
+      mpActivity.resultOf(failed), Array.isArray(o.body) ? o.body.length : 0);
   }
+}
+/* Which config.manapool.paths key a built URL is (for its activity row), or "other". */
+function mpPathKey(url) {
+  let path;
+  try { path = new URL(url).pathname; } catch (e) { return "other"; }
+  const base = mp().baseUrl || "https://api.manapool.com";
+  const all = Object.assign({}, MP_DEFAULT_PATHS, mp().paths || {});
+  for (const [k, p] of Object.entries(all)) {
+    const full = new URL(String(p).replace(/\{[^}]+\}/g, "ID__"), base).pathname;
+    const rx = new RegExp("^" + full.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ID__/g, "[^/]+") + "$");
+    if (rx.test(path)) return k;
+  }
+  return "other";
 }
 /* Paths added after a server's config.json was written fall back to these,
    so an existing install picks them up without a config edit. */
@@ -172,6 +199,7 @@ const MP_DEFAULT_PATHS = {
   buyerOrder: "buyer/orders/{id}",
   buyerReceived: "buyer/seller-orders/{id}/received",
   orderFulfillment: "seller/orders/{id}/fulfillment",
+  orderReports: "seller/orders/{id}/reports",
   listing: "seller/inventory/scryfall_id/{scryfall_id}"
 };
 function mpUrl(pathKey, params, subs) {
@@ -444,6 +472,150 @@ function ordersToRecheck(cachedOrders, needsShippingOrders) {
     if (!orderIsFinal(o.status) || !hasDetail || !hasPayment) ids.add(o.id);
   }
   return ids;
+}
+
+/* ---- Refunded or replaced after it shipped (#540) ----
+   Manapool can refund or replace an order after it went out (a buyer
+   report). ordersToRecheck above never looks at a finished order again,
+   so each Fetch orders also does a light pass over orders placed in the
+   last REFUND_WINDOW_DAYS that went out (shipped, delivered, refunded,
+   replaced):
+   - one list call (GET seller/orders?since=) gives every one's current
+     status, so a full refund or a replacement is seen on the next refresh;
+   - GET seller/orders/{id}/reports (issue reports, with what Manapool
+     charged the seller for each) is asked for at most REFUND_CHECK_MAX
+     orders per refresh: any whose status just turned refunded/replaced, then
+     the ones checked longest ago (none sooner than REFUND_CHECK_EVERY_MS),
+     which catches a partial refund that leaves the status alone.
+   The result is kept on the cached order as refundCheckedAt + mpRefund
+   (orderRefund below); the browser books it on the shipped ticket. */
+const REFUND_WINDOW_DAYS = 60;
+const REFUND_CHECK_EVERY_MS = 20 * 3600 * 1000;
+const REFUND_CHECK_MAX = 15;
+const WENT_OUT_STATUSES = new Set(["shipped", "delivered", "refunded", "replaced"]);
+const orderStatusKey = s => String(s == null ? "" : s).trim().toLowerCase().replace(/[\s-]+/g, "_");
+const orderWentOut = s => WENT_OUT_STATUSES.has(orderStatusKey(s));
+function refundWindowStart(now) {
+  return new Date((now == null ? Date.now() : now) - REFUND_WINDOW_DAYS * 86400000).toISOString();
+}
+/* The cached orders to ask for reports this refresh. statusNow: id -> the
+   status the list call just gave (wins over the cached one). */
+function refundRecheckIds(cachedOrders, statusNow, now) {
+  now = now == null ? Date.now() : now;
+  const from = Date.parse(refundWindowStart(now));
+  const urgent = [], due = [];
+  for (const o of cachedOrders || []) {
+    if (!o || !o.id) continue;
+    const placed = Date.parse(o.placedAt || "");
+    if (!(placed >= from)) continue;
+    const st = orderStatusKey(statusNow && statusNow.has(o.id) ? statusNow.get(o.id) : o.status);
+    if (!WENT_OUT_STATUSES.has(st)) continue;
+    const checked = Date.parse(o.refundCheckedAt || "");
+    // Turned refunded/replaced since the last look: ask now, whatever the rotation says.
+    if ((st === "refunded" || st === "replaced") && (!(checked > 0) || !o.mpRefund || o.mpRefund.kind !== st)) urgent.push(o.id);
+    else if (!(checked > 0) || now - checked >= REFUND_CHECK_EVERY_MS) due.push({ id: o.id, checked: checked > 0 ? checked : 0 });
+  }
+  due.sort((a, b) => a.checked - b.checked);
+  return urgent.concat(due.map(d => d.id)).slice(0, REFUND_CHECK_MAX);
+}
+/* What Manapool took back on an order, from its status and its issue
+   reports, or null when nothing was:
+   { kind: "refunded" | "replaced" | "partial", amount (dollars), at (ISO),
+     basis: "charged" | "total" }.
+   amount is what Manapool charged the seller over all the reports
+   (seller_charge_cents): the real money out. A refunded order with no
+   charge listed (yet) falls back to the order's total, what the buyer got
+   back (basis "total"). A replacement with no charge is recorded with
+   amount 0: nothing was refunded, but the ticket says it happened. at is
+   the newest remediation (or report) date behind a charge, else when
+   Grimoire first saw it (prev.at), else now. */
+function orderRefund(order, reports, prev, nowIso) {
+  const st = orderStatusKey(order && order.status);
+  let cents = 0, at = "";
+  for (const r of Array.isArray(reports) ? reports : []) {
+    // The spec nests charges and remediations in the report's order_reported_issues.
+    const issue = (r && r.order_reported_issues) || {};
+    let charged = 0;
+    for (const c of Array.isArray(issue.charges) ? issue.charges : []) {
+      const v = Number(c && c.seller_charge_cents);
+      if (v > 0) charged += v;
+    }
+    if (!charged) continue;
+    cents += charged;
+    const dates = (Array.isArray(issue.remediations) ? issue.remediations : []).map(x => x && x.created_at).filter(Boolean);
+    if (!dates.length && issue.created_at) dates.push(issue.created_at);
+    for (const d of dates) if (!isNaN(Date.parse(d)) && (!at || Date.parse(d) > Date.parse(at))) at = new Date(Date.parse(d)).toISOString();
+  }
+  const kind = st === "refunded" || st === "replaced" ? st : cents > 0 ? "partial" : "";
+  if (!kind) return null;
+  let amount = Math.round(cents) / 100, basis = "charged";
+  if (!cents) {
+    basis = st === "refunded" ? "total" : "charged";
+    const total = order && order.payment && order.payment.total != null ? order.payment.total : order && order.total;
+    amount = st === "refunded" ? (Number(total) > 0 ? Math.round(Number(total) * 100) / 100 : 0) : 0;
+  }
+  return { kind, amount, basis, at: at || (prev && prev.at) || nowIso || new Date().toISOString() };
+}
+/* GET seller/orders/{id}/reports for each id, a few at a time ->
+   { reports: Map id -> reports array, failed: Set of ids asked but not
+   answered }. A 404/410 is an order with no reports ([]). Any other error
+   skips that order and carries on; REPORTS_GIVE_UP failures in a row
+   (Manapool down, or a connection that can't read reports at all) stop
+   the pass, and the ids not yet asked are in neither, so the next refresh
+   asks them. */
+const REPORTS_GIVE_UP = 3;
+async function manapoolOrderReports(creds, ids) {
+  mpGuard(creds);
+  const list = [...new Set((ids || []).filter(Boolean))];
+  const reports = new Map(), failed = new Set();
+  let next = 0, inARow = 0;
+  async function worker() {
+    while (next < list.length && inARow < REPORTS_GIVE_UP) {
+      const id = list[next++];
+      try {
+        const data = await mpJson(creds, mpUrl("orderReports", {}, { id }));
+        reports.set(id, Array.isArray(data && data.reports) ? data.reports : []);
+        inARow = 0;
+      } catch (e) {
+        if (e && (e.upstream === 404 || e.upstream === 410)) { reports.set(id, []); inARow = 0; continue; }
+        failed.add(id);
+        inARow++;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
+  return { reports, failed };
+}
+/* What the refresh writes on the cached orders it re-checked (#540), as
+   id -> { refundCheckedAt, mpRefund }. reports/failed: manapoolOrderReports'
+   answer. statusNow: id -> the list call's status (wins over the cached one).
+   - reports came back: mpRefund from them (orderRefund);
+   - the call failed, or the order is refunded/replaced but wasn't asked:
+     its status alone (orderRefund with no reports: the order total for
+     refunded, $0 for replaced), unless an earlier check already booked that
+     same outcome; a later answered check corrects it to the real charges.
+   A failed order is stamped checked too, so it goes to the back of the
+   rotation instead of sorting first on every refresh. */
+function refundStamps(cachedOrders, statusNow, reports, failed, nowIso) {
+  const out = new Map();
+  const from = Date.parse(refundWindowStart(Date.parse(nowIso)));
+  for (const o of cachedOrders || []) {
+    if (!o || !o.id) continue;
+    const status = statusNow && statusNow.has(o.id) ? statusNow.get(o.id) : o.status;
+    const view = Object.assign({}, o, { status });
+    if (reports && reports.has(o.id)) {
+      out.set(o.id, { refundCheckedAt: nowIso, mpRefund: orderRefund(view, reports.get(o.id), o.mpRefund, nowIso) });
+      continue;
+    }
+    const st = orderStatusKey(status);
+    const gone = st === "refunded" || st === "replaced";
+    const tried = !!(failed && failed.has(o.id));
+    if (!tried && !(gone && Date.parse(o.placedAt || "") >= from)) continue;
+    const keep = o.mpRefund && o.mpRefund.kind === st;
+    out.set(o.id, { refundCheckedAt: tried || !o.refundCheckedAt ? nowIso : o.refundCheckedAt,
+      mpRefund: keep || !gone ? (o.mpRefund || null) : orderRefund(view, [], o.mpRefund, nowIso) });
+  }
+  return out;
 }
 
 /* A row from the seller's live inventory/listings feed - what is actually for
@@ -1483,5 +1655,6 @@ module.exports = {
   manapoolMarkShipped, mpFulfillmentBody, mpShipFailure, orderNeedsTracking,
   manapoolReady: mpReady, manapoolCanWriteInventory: mpCanWriteInventory, MP_OTHER_APP,
   shippingEnabled: pbFeatureOn, shippingStatus, createLabel,
-  normalizeOrder, normalizeListing, orderIsFinal, ordersToRecheck
+  normalizeOrder, normalizeListing, orderIsFinal, ordersToRecheck,
+  orderWentOut, refundWindowStart, refundRecheckIds, orderRefund, manapoolOrderReports, refundStamps
 };

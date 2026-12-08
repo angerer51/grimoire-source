@@ -89,6 +89,7 @@
     const { from, to } = acctRange();
     const rows = [];
     cardEstimated = false;
+    const refundKeys = G.returnRefundKeys();
     for (const p of G.state.pickLists) {
       const counter = G.isCounterSale(p);
       // A counter sale counts once it's handed over and paid; anything else once picked (G.saleDate,
@@ -127,6 +128,17 @@
       rows.push({
         date: r.ts, type: "Receipt", ref: r.receiptId || "", order: "", src: r, key: r.id,
         revenue: null, cogs: null, fees: null, earnings: null, spend: Number(r.spend) || 0, refund: null
+      });
+    }
+    /* Refunded on Manapool after it shipped (#540): its own row, dated when
+       the refund happened (G.saleRefundDate), like a Return's refund, so a
+       closed month never changes later. Not split per card. */
+    for (const p of cardFilter ? [] : G.state.pickLists) {
+      const amount = G.saleRefund(p, refundKeys), date = amount == null ? "" : G.saleRefundDate(p);
+      if (amount == null || !date || !dateInRange(date, from, to)) continue;
+      rows.push({
+        date, type: "Refund", ref: p.id, order: G.pickListOrderLabel(p, ordersById, !!fullIds), src: p, key: p.id + ":refund",
+        revenue: null, cogs: null, fees: null, earnings: null, spend: null, refund: amount
       });
     }
     for (const r of cardFilter ? [] : G.state.returns) {
@@ -292,11 +304,18 @@
     if (!r) { box.innerHTML = ""; if (panel.isOpen()) panel.close(); return; }
     const hadFocus = box.contains(document.activeElement);
     const d = G.txnDetail(r, cardFilter ? lineMatches : null);
-    const sale = r.type === "Sale", receipt = r.type === "Receipt", ret = r.type === "Return";
+    const sale = r.type === "Sale", receipt = r.type === "Receipt", ret = r.type === "Return", mpRefund = r.type === "Refund";
     const orderHtml = r.customerId ? '<a href="/customers.html?id=' + encodeURIComponent(r.customerId) + '">' + G.esc(r.order) + "</a>" : G.esc(r.order);
     const facts = [["Date", G.esc(new Date(r.date).toLocaleString())], ["Reference", G.esc(r.ref)]];
     if (r.order) facts.push([r.counter ? "Customer" : "Order", orderHtml]);
     if (r.paid) facts.push(["Paid by", G.esc(r.paid)]);
+    // Refunded or replaced on Manapool after it shipped (#540); the refund itself is its own Refund row.
+    if ((sale || mpRefund) && !cardFilter && r.src.mpRefund && r.src.mpRefund.kind) {
+      const counted = G.saleRefund(r.src) != null;
+      facts.push(["After it shipped", G.esc(G.mpRefundNote(r.src.mpRefund)) +
+        (sale && counted ? ". It's in Accounting as a Refund row on that date." : "") +
+        (!counted && Number(r.src.mpRefund.amount) > 0 ? ". A Return on this order already records a refund, so only that one is counted." : "")]);
+    }
     if (receipt && r.src.source) facts.push(["Source", G.esc(r.src.source)]);
     if (receipt && r.src.note) facts.push(["Note", G.esc(r.src.note)]);
     if (ret && r.src.buyer) facts.push(["Buyer", G.esc(r.src.buyer)]);
@@ -313,7 +332,7 @@
       else if (receipt) h += '<td class="num">' + cell(l.cost) + "</td>";
       else h += '<td class="num">' + cell(l.costBack) + "</td>";
       return h + "</tr>";
-    }).join("") || '<tr><td colspan="' + span + '" class="muted">No card lines are stored for this one' + (cardFilter ? " that match the card filter" : "") + ".</td></tr>";
+    }).join("") || (mpRefund ? "" : '<tr><td colspan="' + span + '" class="muted">No card lines are stored for this one' + (cardFilter ? " that match the card filter" : "") + ".</td></tr>");
     const minus = e => (e.kind === "Fees" || e.kind === "Shipping cost" || e.kind === "Refund" ? "− " : "") + G.money(e.value);
     const extras = d.extras.map(e => '<tr' + (e.kind === "Earnings" ? ' class="muted"' : "") + '><td colspan="' + (span - tail) + '">' + G.esc(e.label) + "</td>" +
       (sale ? '<td class="num">' + (e.field === "revenue" ? G.money(e.value) : "") + '</td><td class="num">' + (e.field === "cost" ? G.money(e.value) : e.field === "amount" ? minus(e) : "") + "</td><td></td>"
@@ -322,6 +341,7 @@
     const total = sale
       ? '<td class="num">' + G.money(d.totals.revenue) + '</td><td class="num">' + G.money(d.totals.cost) + '</td><td class="num">' + G.money(G.round2(d.totals.revenue - d.totals.cost)) + "</td>"
       : receipt ? '<td class="num">' + G.money(d.totals.cost) + "</td>"
+      : mpRefund ? '<td class="num">− ' + G.money(r.refund) + "</td>"
       : '<td class="num">' + G.money(d.totals.costBack) + "</td>";
     box.innerHTML =
       '<div class="sec-head"><h2 id="acctDetailTitle" tabindex="-1">' + G.esc(typeLabel(r)) + "</h2></div>" +

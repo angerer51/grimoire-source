@@ -1132,11 +1132,17 @@
     }
     else if (rec && rec.ok) note = rec.alreadyDone ? "Manapool already had this order as shipped." : "Marked shipped on Manapool" + when + trk + ".";
     else if (mp) note = "Grimoire didn't tell Manapool about this one: mark the order shipped there if you haven't already.";
+    // Manapool refunded or replaced it after it shipped (#540): booked in Accounting, stock untouched.
+    const refundNote = mp && p.mpRefund ? G.mpRefundNote(p.mpRefund) : "";
+    if (refundNote && !failed) head = p.mpRefund.kind === "replaced" ? "Shipped, then replaced on Manapool" : "Shipped, then refunded on Manapool";
     box.innerHTML =
-      '<div class="callout ' + (failed ? "bad" : "ok") + '" style="margin-top:12px"><span class="cico">' +
-        UI.icon(failed ? "triangle-alert" : "circle-check") + '</span><div class="cbody">' +
+      '<div class="callout ' + (failed ? "bad" : refundNote ? "warn" : "ok") + '" style="margin-top:12px"><span class="cico">' +
+        UI.icon(failed || refundNote ? "triangle-alert" : "circle-check") + '</span><div class="cbody">' +
         "<h3>" + G.esc(head) + "</h3>" +
         (note ? '<div class="hint" style="margin-top:0">' + G.esc(note) + "</div>" : "") +
+        (refundNote ? '<div class="hint" style="margin-top:4px"><b>' + G.esc(refundNote) + ".</b> " +
+          (Number(p.mpRefund.amount) > 0 ? "Accounting counts it as a refund on that date. " : "") +
+          "The cards weren't put back in stock: if any come back, log a Return.</div>" : "") +
         (mp ? '<div class="modal-actions" style="margin-top:8px">' +
           (failed && !sending ? '<button id="pickMpRetry" class="gold">' + UI.icon("refresh-cw") + " Retry</button>" : "") +
           '<button id="pickOpenMp">' + UI.icon("external-link") + " Open in Manapool</button></div>" : "") +
@@ -2455,6 +2461,8 @@
       }
       $("mpStatus").textContent = orders.length + " order" + (orders.length === 1 ? "" : "s");
       G.noteOrderStatuses(orders);   // a ticket whose order is now replaced shows it (#489)
+      // A shipped order Manapool refunded or replaced since (#540): booked on its ticket.
+      if (G.bookManapoolRefunds(orders)) G.persist("Manapool refunds");
       // Every buyer becomes a customer (#50, Customers page). Only the buyer
       // id, recipient name and order id are copied, never the address.
       const synced = G.syncCustomersFromOrders(orders);

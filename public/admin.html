@@ -265,6 +265,16 @@
 
   <div id="paneSystemB" hidden>
   <section id="systemSection" hidden>
+    <!-- Desktop Grimoire only (#519): this computer only, or phones on the same Wi-Fi too. -->
+    <div class="grp" id="phonesGroup" hidden>
+      <div class="sec-head"><h3>Phones on this Wi-Fi</h3></div>
+      <div class="hint" style="margin-top:0">Off: only this computer can open Grimoire. On: phones and tablets on the
+        same Wi-Fi can open Warehouse Mode too. Everyone still signs in. <a href="/help.html#desktop-phones">More in Help</a></div>
+      <label class="row" style="margin-top:8px"><input type="checkbox" id="phonesOn"> Let phones on this Wi-Fi connect</label>
+      <div id="phonesWhere" style="margin-top:12px" hidden></div>
+      <div id="phonesStatus" class="status"></div>
+    </div>
+
     <div class="grp">
     <div class="sec-head"><h3>Background jobs</h3></div>
     <div class="form-row">
@@ -386,6 +396,7 @@
 <script src="/js/core.js"></script>
 <script src="/js/glossary.js"></script>
 <script src="/js/ui.js"></script>
+<script src="/js/vendor/qrcode.js"></script>
 <script src="/admin.page.js"></script>
 </body>
 </html>

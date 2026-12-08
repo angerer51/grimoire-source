@@ -117,6 +117,7 @@ window.G = (function () {
   let loaded = false;
   let me = null;
   let mpBanner = null;   // #499: /api/auth/me's "Reconnect Mana Pool" banner, or null
+  let desktopMode = false;   // #519: desktop Grimoire (no support tickets, Mana Pool by pasted token)
   /* Simple mode and the chime are per person (#159). A personal account
      keeps them in state.settings, its own document, as before. An org
      member's document is the Store's, shared with every coworker, so theirs
@@ -1548,6 +1549,7 @@ window.G = (function () {
     ]);
     me = meRes.user;
     mpBanner = meRes.mpBanner || null;
+    desktopMode = meRes.desktop === true;
     if (!me) { location.href = "/login.html?next=" + encodeURIComponent(location.pathname + location.search + location.hash); return; }
     seenStamp = stampBefore;
     rev = coll.rev || 0;
@@ -2116,16 +2118,24 @@ window.G = (function () {
     const e = recentAudit[0];
     return (e && e.id !== lastAuditId) ? auditLabel(e) : "last change";
   }
-  function pushUndo(text, label) {
-    undoStack.push({ text, label });
-    while (undoStack.length > UNDO_MAX) undoStack.shift();
+  /* Each undo step carries a number that only ever goes up, and keeps it
+     through an Undo and a Redo, so a page can tell which of its own edits an
+     Undo took back (Receive's add tally, #391). */
+  let undoStepSeq = 0, undoEvicted = 0;
+  function pushUndo(text, label, id) {
+    undoStack.push({ text, label, id: id || ++undoStepSeq });
+    while (undoStack.length > UNDO_MAX) undoEvicted = undoStack.shift().id;
   }
   function undoInfo() {
     return {
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
       undoLabel: undoStack.length ? undoStack[undoStack.length - 1].label : "",
-      redoLabel: redoStack.length ? redoStack[redoStack.length - 1].label : ""
+      redoLabel: redoStack.length ? redoStack[redoStack.length - 1].label : "",
+      // The newest step Undo can still take back (or the newest one that
+      // has fallen off the bottom), and the newest number ever handed out.
+      undoTop: undoStack.length ? undoStack[undoStack.length - 1].id : undoEvicted,
+      undoSeq: undoStepSeq
     };
   }
   function applySnapshot(text) {
@@ -2141,14 +2151,14 @@ window.G = (function () {
   function undo() {
     const step = undoStack.pop();
     if (!step) return null;
-    redoStack.push({ text: lastSnap == null ? payload() : lastSnap, label: step.label });
+    redoStack.push({ text: lastSnap == null ? payload() : lastSnap, label: step.label, id: step.id });
     applySnapshot(step.text);
     return step.label;
   }
   function redo() {
     const step = redoStack.pop();
     if (!step) return null;
-    pushUndo(lastSnap == null ? payload() : lastSnap, step.label);
+    pushUndo(lastSnap == null ? payload() : lastSnap, step.label, step.id);
     applySnapshot(step.text);
     return step.label;
   }
@@ -6833,7 +6843,7 @@ window.G = (function () {
 
   /* ============================== Monthly P&L (issue #48) ==============================
      Rolls the Accounting page's own rows (accountingRows() in
-     accounting.page.js: {date, type: "Sale"|"Receipt"|"Return", revenue,
+     accounting.page.js: {date, type: "Sale"|"Receipt"|"Return"|"Refund", revenue,
      cogs, fees, spend, refund, costBack}) up into one row per calendar month, so the
      P&L can never disagree with the tiles/CSV built from the same rows.
 
@@ -6849,7 +6859,9 @@ window.G = (function () {
      - gross    = revenue - cogs (the "Gross profit" tile)
      - fees     = Manapool's seller fee; a sale whose fee was never fetched
                   counts $0 and is counted in salesMissingFees instead
-     - refunds  = refunds recorded on returns (the "Refunds" tile)
+     - refunds  = refunds recorded on returns, plus "Refund" rows: what
+                  Manapool refunded on a sale after it shipped (#540,
+                  saleRefund), dated when it was refunded (the "Refunds" tile)
      - costBack = returned stock's cost going back into inventory (see
                   returnCostBack() below); not a tile, but a column in the
                   transactions CSV
@@ -6991,6 +7003,9 @@ window.G = (function () {
       }
       const diff = round2((Number(row.spend) || 0) - round2(lines.reduce((s, l) => s + (l.cost || 0), 0)));
       if (Math.abs(diff) >= 0.005) extras.push({ kind: "Cost not itemised", label: "Spend not itemised by card (shipping, tax or rounding)", field: "cost", value: diff });
+    } else if (row.type === "Refund") {
+      // Refunded on Manapool after it shipped (#540): no card lines, the amount on one line.
+      extras.push({ kind: "Refund", label: mpRefundNote(src.mpRefund) || "Refunded to the buyer", field: "amount", value: Number(row.refund) || 0 });
     } else if (row.type === "Return") {
       for (const it of src.lines || []) {
         const qty = Number(it.qty) || 0;
@@ -7049,6 +7064,8 @@ window.G = (function () {
         if (r.fees == null) b.salesMissingFees++;
         else b.fees += Number(r.fees) || 0;
         b.shipping += Number(r.shipping) || 0;   // packing + postage (#457)
+      } else if (r.type === "Refund") {
+        b.refunds += Number(r.refund) || 0;      // refunded on Manapool after it shipped (#540)
       } else if (r.type === "Return") {
         b.returns++;
         b.refunds += Number(r.refund) || 0;
@@ -7167,11 +7184,16 @@ window.G = (function () {
   // Net profit over the range: the same rows and sums as Accounting's P&L.
   function profitBetween(fromMs, toMs) {
     const rows = [];
+    const refundKeys = returnRefundKeys();
     for (const p of pickLists()) {
       const date = saleDate(p), counter = isCounterSale(p);
       if (!date || (!counter && !p.revenue && !p.cogs)) continue;
       rows.push({ date, type: "Sale", revenue: Number(p.revenue) || 0, cogs: Number(p.cogs) || 0,
         fees: counter ? 0 : p.fees == null ? null : Number(p.fees), shipping: saleShipCost(p) });
+    }
+    for (const p of pickLists()) {
+      const refund = saleRefund(p, refundKeys), date = refund == null ? "" : saleRefundDate(p);
+      if (date) rows.push({ date, type: "Refund", refund });
     }
     for (const r of state.returns) {
       rows.push({ date: r.ts, type: "Return", refund: r.refundTotal == null ? null : Number(r.refundTotal), costBack: returnCostBack(r) });
@@ -8525,6 +8547,75 @@ window.G = (function () {
     if (!isManapoolOrderTicket(p) || p.status === "shipped") return "";
     const s = cancelledOrders.get(String(p.orderId));
     return !s ? "" : s === "canceled" ? "cancelled" : s;
+  }
+
+  /* ---- Refunded or replaced on Manapool after it shipped (#540) ----
+     Fetch orders re-checks recently shipped orders (server/index.js, see
+     integrations.refundRecheckIds) and leaves what Manapool took back on the
+     cached order: o.mpRefund = { kind: "refunded" | "replaced" | "partial",
+     amount, at, basis } or null, with o.refundCheckedAt once it looked.
+     bookManapoolRefunds copies it onto the order's shipped ticket as
+     p.mpRefund, where Accounting counts it (saleRefund) and the ticket shows
+     it (mpRefundNote). Never touches stock: refunded cards usually aren't
+     sent back, and a Return is how copies that are come back in. Returns how
+     many tickets changed; the caller persists. */
+  function bookManapoolRefunds(orders) {
+    const byOrder = new Map();
+    for (const o of Array.isArray(orders) ? orders : []) {
+      if (o && o.id != null && o.refundCheckedAt) byOrder.set(String(o.id), o.mpRefund || null);
+    }
+    if (!byOrder.size) return 0;
+    let changed = 0;
+    for (const p of pickLists()) {
+      if (!isManapoolOrderTicket(p) || p.status !== "shipped" || !byOrder.has(String(p.orderId))) continue;
+      const r = byOrder.get(String(p.orderId));
+      const next = r ? { kind: String(r.kind || ""), amount: round2(Number(r.amount) || 0), at: String(r.at || ""), basis: String(r.basis || "") } : null;
+      const prev = p.mpRefund || null;
+      if (!next && !prev) continue;
+      if (next && prev && next.kind === prev.kind && next.amount === prev.amount && next.at === prev.at && next.basis === prev.basis) continue;
+      if (next) p.mpRefund = next; else delete p.mpRefund;
+      changed++;
+      logAudit({ action: "ship", note: next ? p.id + ": " + mpRefundNote(next) : p.id + ": Manapool no longer shows a refund on this order" });
+    }
+    return changed;
+  }
+  // Order ids and labels a Return already refunds, so a sale doesn't count the same refund twice.
+  function returnRefundKeys() {
+    const keys = new Set();
+    for (const r of state.returns) {
+      if (!(r && Number(r.refundTotal) > 0)) continue;
+      if (r.orderId) keys.add("id:" + String(r.orderId));
+      if (r.orderLabel) keys.add("label:" + String(r.orderLabel).trim());
+    }
+    return keys;
+  }
+  /* The refund Accounting takes off this sale, or null: what Manapool
+     refunded after it shipped, unless a Return on the same order already
+     records a refund (that one counts instead). keys: returnRefundKeys(),
+     built once by a caller looping over many sales. */
+  function saleRefund(p, keys) {
+    const r = p && p.mpRefund;
+    if (!r || !(Number(r.amount) > 0)) return null;
+    keys = keys || returnRefundKeys();
+    if ((p.orderId && keys.has("id:" + String(p.orderId))) || (p.orderLabel && keys.has("label:" + String(p.orderLabel).trim()))) return null;
+    return round2(Number(r.amount));
+  }
+  /* The day a Manapool refund counts in Accounting: when it was refunded
+     (the report's resolved date, else when Grimoire first saw the refund),
+     like a Return's refund, so a closed month doesn't change later. "" when
+     there's no usable date. */
+  function saleRefundDate(p) {
+    const at = p && p.mpRefund && p.mpRefund.at;
+    return at && !isNaN(Date.parse(at)) ? new Date(Date.parse(at)).toISOString() : "";
+  }
+  // "Refunded $18.88 on Dec 6, 2026" / "Replaced on Manapool on Dec 6, 2026"; "" for none.
+  function mpRefundNote(r) {
+    if (!r || !r.kind) return "";
+    const d = new Date(r.at);
+    const on = isNaN(d) ? "" : " on " + d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    if (r.kind === "replaced") return "Replaced on Manapool" + on + (Number(r.amount) > 0 ? ", " + money(r.amount) + " charged to you" : "");
+    return "Refunded " + money(r.amount) + on + (r.kind === "partial" ? " (part of the order)" : "") +
+      (r.basis === "total" ? " (the order total: Manapool lists no charge to you yet)" : "");
   }
   /* A Manapool order's packing + postage (#457), from this account's
      Settings → Shipping (public/js/shipCost.js, the same math the server's
@@ -11826,6 +11917,7 @@ window.G = (function () {
     VERSION: SAVE_VERSION, APP_NAME, state, load, api, PATCH_KEYS,
     get me() { return me; },
     get mpBanner() { return mpBanner; },
+    get desktop() { return desktopMode; },
     get isAdmin() { return !!me && me.role === "admin"; },
     get isModerator() { return !!me && (me.role === "moderator" || me.role === "admin"); },
     get simpleMode() { return pref("simpleMode") === true; },
@@ -11938,7 +12030,7 @@ window.G = (function () {
     isManapoolOrderTicket, orderNeedsTracking, pickNeedsTracking, manapoolShipFailed, pushShippedToManapool,
     COUNTER_SOURCES, isCounterSale, PAY_METHODS, PAY_METHOD_NAMES, ORDER_SOURCE_NAMES, counterSaleName, counterOrderWord, counterContact, counterFree, counterFindCards,
     enterWalkInOrder, handOverCounterSale, counterSaleTotal, cancelCounterSale, orderEntryListingSync,
-    orderWasCancelled, noteOrderStatuses, loadCancelledOrders, pickOrderCancelled, sortingTrays, cancelPickedOrder, rfCancelledOrders,
+    orderWasCancelled, noteOrderStatuses, loadCancelledOrders, pickOrderCancelled, bookManapoolRefunds, saleRefund, saleRefundDate, returnRefundKeys, mpRefundNote, sortingTrays, cancelPickedOrder, rfCancelledOrders,
     saleDate, isOrderSale, awaitsShip,
     pickListIsShort, chasePickAdjust, chaseShortOptions, chaseShortLine, pickListForOrder, ensureOrderPickList,
     binLabelText, binFromLabel, checkBinScan, keyBin, BIN_KEY_REASONS, binScanRequired, logBinCheck, requestBinCount, binsToCount,

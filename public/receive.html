@@ -107,11 +107,12 @@
         <div id="entryStatus" class="status"></div>
 
         <div id="queueBox" class="queue-box" hidden>
-          <div class="queue-head">
-            <b id="queueTitle">Add queue</b><span class="spacer"></span>
-            <button id="queueClear">Clear finished</button>
-          </div>
           <div id="queueList"></div>
+          <div id="queueTally" class="queue-tally" hidden>
+            <span id="tallyText" class="mono"></span><span class="spacer"></span>
+            <button id="tallyToggle" class="small ghost" aria-expanded="false" aria-controls="tallyList">Show list ▾</button>
+          </div>
+          <div id="tallyList" class="tally-list" hidden></div>
         </div>
 
         <!-- Paste a list or a card-list file (Already mine only: no cost basis) -->

@@ -200,7 +200,7 @@ test("disconnect: revokes the refresh token at Mana Pool, then forgets everythin
   await setApp();
   await connect("u1");
   const out = await mpAuth.disconnect("u1");
-  assert.deepEqual(out, { ok: true, revoked: true, error: "" });
+  assert.deepEqual(out, { ok: true, revoked: true, error: "", pasted: false });
   const rev = sent.find(r => r.url.pathname === "/oauth2/revoke");
   assert.equal(new URLSearchParams(rev.body).get("token"), "rt-1");
   assert.match(rev.headers.Authorization, /^Basic /);

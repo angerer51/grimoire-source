@@ -56,9 +56,12 @@
     // (that's Settings → Account, which asks for the password). The server
     // checks again; this just doesn't offer what would be refused.
     const canManage = !!u.canManage;
+    // Desktop Grimoire (#519) sends no email: an admin sets the new password instead.
+    const mail = canManage && !G.desktop;
     const actionsCell =
-      (canManage ? '<button class="small ghost" data-r="setEmail">' + (u.hasEmail ? "Change email" : "Set email") + "</button>" : "") +
-      (canManage && u.hasEmail && !u.disabled ? ' <button class="small ghost" data-r="resetEmail">Send reset email</button>' : "") +
+      (mail ? '<button class="small ghost" data-r="setEmail">' + (u.hasEmail ? "Change email" : "Set email") + "</button>" : "") +
+      (mail && u.hasEmail && !u.disabled ? ' <button class="small ghost" data-r="resetEmail">Send reset email</button>' : "") +
+      (canManage && G.desktop ? '<button class="small ghost" data-r="setPassword">Set a new password</button>' : "") +
       // Admin-only escape hatch for a lost phone AND lost recovery codes (#51).
       (G.isAdmin && u.twoFactor ? ' <button class="small ghost danger" data-r="reset2fa">Reset 2FA</button>' : "") +
       (G.isAdmin ? ' <button class="small ghost" data-r="toggleDisabled">' + (u.disabled ? "Enable" : "Disable") + "</button>" : "");
@@ -72,7 +75,21 @@
       '<td class="hide-sm" data-v="' + (lastSeen == null ? "" : sortTime(lastSeen)) + '">' + fmtAgo(lastSeen) + "</td>" +
       '<td class="hide-sm" data-v="' + sortTime(u.createdAt) + '">' + fmtWhen(u.createdAt) + "</td>" +
       "<td>" + (actionsCell.trim() || '<span class="muted">—</span>') + "</td>";
-    if (canManage) tr.querySelector('[data-r="setEmail"]').onclick = async () => {
+    if (canManage && G.desktop) tr.querySelector('[data-r="setPassword"]').onclick = async e => {
+      const ok = await UI.confirmDialog("Choose a new password for " + u.username + "? Their old one stops working, they're signed out " +
+        "on every device, and you tell them the new one.", { title: "Set a new password?", danger: true, okLabel: "Choose a password" });
+      if (!ok) return;
+      const pw = await UI.promptDialog("New password for " + u.username + " (at least 10 characters, with a letter and a number):",
+        { title: "Set a new password", password: "new", okLabel: "Set password" });
+      if (pw == null) return;
+      e.target.disabled = true;
+      try {
+        await G.api("/api/admin/users/" + encodeURIComponent(u.id) + "/password", { method: "POST", body: { password: pw } });
+        UI.toast("New password set for " + u.username + ". Tell them, and they can change it in Settings.", "ok");
+      } catch (err) { UI.toast(err.message, "err"); }
+      e.target.disabled = false;
+    };
+    if (mail) tr.querySelector('[data-r="setEmail"]').onclick = async () => {
       // Nobody sees the account's current raw email here (the users list
       // only ever exposes hasEmail, a boolean) - only set a new one.
       const next = await UI.promptDialog("Email address for " + u.username + (u.hasEmail ? " (replaces the one on file):" : ":"),
@@ -84,7 +101,7 @@
         loadUsers();
       } catch (err) { UI.toast(err.message, "err"); }
     };
-    if (canManage && u.hasEmail && !u.disabled) {
+    if (mail && u.hasEmail && !u.disabled) {
       tr.querySelector('[data-r="resetEmail"]').onclick = async e => {
         const ok = await UI.confirmDialog("Send a password-reset link to " + u.username + "'s email?", { title: "Send reset email?" });
         if (!ok) return;
@@ -672,6 +689,49 @@
       (d.cutoffAt ? "<dt>Old access tokens stop working</dt><dd>" + G.esc(day(d.cutoffAt)) + "</dd>" : "");
   }
 
+  /* ============================== Phones on this Wi-Fi (desktop, #519) ==============================
+     Desktop Grimoire listens on this computer only unless this is on. A change
+     takes effect through the normal restart countdown, and the page reloads
+     after it, showing the address and QR code for Warehouse Mode. */
+  function renderPhones(d) {
+    $("phonesOn").checked = !!d.lan;
+    const where = $("phonesWhere");
+    if (d.lan && d.listening && d.rfUrl) {
+      const qr = qrcode(0, "M"); qr.addData(d.rfUrl); qr.make();
+      const others = (d.addresses || []).slice(1);
+      where.innerHTML = '<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">' +
+        '<div style="background:#fff;padding:10px;line-height:0">' + qr.createSvgTag(4, 0) + "</div>" +
+        '<div style="flex:1;min-width:180px"><div class="hint" style="margin-top:0">Scan this with a phone on the same Wi-Fi to open Warehouse Mode, or type the address:</div>' +
+        '<code style="font-size:13px;word-break:break-all">' + G.esc(d.rfUrl) + "</code>" +
+        (others.length ? '<div class="hint">This computer\'s other addresses: ' + others.map(a => "<code>" + G.esc(a) + "</code>").join(", ") + "</div>" : "") +
+        "</div></div>";
+      where.hidden = false;
+    } else if (d.lan && d.listening) {
+      where.innerHTML = '<div class="empty">This computer isn\'t on a network right now, so phones can\'t reach it.</div>';
+      where.hidden = false;
+    } else where.hidden = true;
+    if (d.restartAt) UI.setStatus("phonesStatus", "Grimoire restarts in a few seconds to " + (d.lan ? "let phones connect." : "go back to this computer only."), "work");
+    else if (!!d.lan !== !!d.listening) UI.setStatus("phonesStatus", "This takes effect the next time Grimoire restarts.", "work");
+    else UI.setStatus("phonesStatus", "");
+  }
+  async function loadPhones() {
+    try { renderPhones(await G.api("/api/admin/desktop/phones")); }
+    catch (e) { UI.setStatus("phonesStatus", e.message, "err"); }
+  }
+  async function switchPhones() {
+    const box = $("phonesOn");
+    const on = box.checked;
+    const ok = await UI.confirmDialog(on
+      ? "Phones and tablets on the same Wi-Fi will be able to open Grimoire. Everyone still signs in. Grimoire restarts to do this, which takes a few seconds."
+      : "Only this computer will be able to open Grimoire, and phones lose their connection. Grimoire restarts to do this, which takes a few seconds.",
+      { title: on ? "Let phones connect?" : "This computer only?", okLabel: on ? "Let phones connect" : "This computer only" });
+    if (!ok) { box.checked = !on; return; }
+    box.disabled = true;
+    try { renderPhones(await G.api("/api/admin/desktop/phones", { method: "POST", body: { on } })); loadRestartStatus(); }
+    catch (e) { box.checked = !on; UI.setStatus("phonesStatus", e.message, "err"); }
+    box.disabled = false;
+  }
+
   async function loadRestartStatus() {
     let m;
     try { m = await G.api("/api/meta"); } catch (e) { return; }
@@ -716,9 +776,20 @@
       $("requestsSection").hidden = false;
       loadAdmin();
       loadRestartStatus();
-      loadEmailConfig();
-      loadGithubConfig();
-      loadManapoolApp();
+      if (G.desktop) {
+        // Desktop Grimoire (#519) sends no email, files no tickets and has no
+        // Mana Pool sign-in to set up; it has the phones switch instead.
+        $("tabEmail").hidden = true;
+        $("tabGithub").hidden = true;
+        $("tabManapool").hidden = true;
+        $("phonesGroup").hidden = false;
+        $("phonesOn").onchange = switchPhones;
+        loadPhones();
+      } else {
+        loadEmailConfig();
+        loadGithubConfig();
+        loadManapoolApp();
+      }
       // Loaded now for the tab's waiting count, and again on opening the
       // tab so a request (or an email set-up) since then shows.
       loadRequests();
@@ -965,6 +1036,8 @@
       // so they land on the first one they actually have (a remembered
       // admin-only tab is never chosen: its button is hidden).
     }
+    // Support tickets go to the hosted site's owner: desktop Grimoire (#519) has none.
+    if (G.desktop) $("tabTickets").hidden = true;
     // After the admin-only tab buttons are unhidden above; the tab is remembered (UI.pageTabs).
     tabs = UI.pageTabs({ tabs: Object.entries(PANES).map(([k, ids]) =>
       ({ id: k, button: "tab" + k.charAt(0).toUpperCase() + k.slice(1), panes: ids })) });
@@ -992,6 +1065,6 @@
     UI.onClose("ticketPanel", markTicketRow);
     $("ticketPrev").onclick = () => { if (ticketPage > 1) { ticketPage--; loadTickets(); } };
     $("ticketNext").onclick = () => { ticketPage++; loadTickets(); };
-    loadTickets();
+    if (!G.desktop) loadTickets();
   });
 })();

@@ -24,8 +24,12 @@
   let printingGroups = []; // printings deduped by set+collector - language comes from the Language field, not this list
   let preview = null;
   let transfer = null;
+  /* The add queue holds only what is still working or failed. What was added
+     leaves it at once and lands in `tally` (#391): the one-line count and
+     value under the entry form. Memory only; a reload starts it over. */
   let addQueue = [];
-  let queueRunning = false, queueSeq = 0, pruneTimer = null;
+  let queueRunning = false, queueSeq = 0;
+  let tally = [], tallyOpen = false, tallyTop = 0, tallySeq = 0;
 
   /* Row click reviews a draft/historical line - shared by every line table
      on this page (lot/transfer/ledger/receipt history). None of them are a
@@ -182,6 +186,7 @@
     if (k === "lot" || k === "manapool") renderLot();
     if (k === "manapool") openPurchases();
     if (k === "collection") renderLedger();
+    renderQueue();
     UI.setStatus("entryStatus", "", "");
   }
 
@@ -708,8 +713,13 @@
             action: "add", note: "Added from collection (no cost basis)"
           });
           G.persist();
-          job.status = "added"; job.label = info.name; job.price = info.price;
+          job.label = info.name; job.price = info.price;
           job.printing = G.printingLabel(rec.set, rec.collector, rec.setName);
+          // Each add is its own undo step: remember which, so an Undo takes it off the tally.
+          const ui = G.undoInfo();
+          tally.push(Object.assign({}, job, { status: "added", stepId: ui.undoTop, undone: false }));
+          tallyTop = ui.undoTop; tallySeq = ui.undoSeq;
+          addQueue = addQueue.filter(j => j !== job);
           UI.chime(info.price, job.set + "|" + job.num + "|" + job.finish);
           UI.setStatus("entryStatus", "✓ Added " + job.qty + "× " + info.name + " [" + job.printing + "] " +
             optionsNote(job, true) + G.money(info.price) + " → " + G.locName(job.locationId) +
@@ -723,12 +733,36 @@
         renderQueue();
       }
     } finally { queueRunning = false; }
-    clearTimeout(pruneTimer);
-    pruneTimer = setTimeout(() => {
-      if (addQueue.some(j => j.status === "queued" || j.status === "working")) return;
-      addQueue = addQueue.filter(j => j.status === "error");
-      renderQueue();
-    }, 6000);
+  }
+
+  /* An Undo or Redo moves the newest undoable step down or up. Each tallied
+     add remembers its step number, so the ones in between come off the tally
+     (and the list) or go back on. A fresh edit empties the Redo list, so
+     whatever was undone is gone for good. */
+  function syncTally(info) {
+    const top = info.undoTop, seq = info.undoSeq;
+    if (seq > tallySeq) tally = tally.filter(e => !e.undone);
+    else if (top < tallyTop) tally.forEach(e => { if (e.stepId > top && e.stepId <= tallyTop) e.undone = true; });
+    else if (top > tallyTop) tally.forEach(e => { if (e.undone && e.stepId <= top) e.undone = false; });
+    tallyTop = top; tallySeq = seq;
+    renderQueue();
+  }
+
+  // A failed card goes back into the form, ready to correct, and leaves the queue.
+  function fixJob(jid) {
+    const j = addQueue.find(x => x.jid === jid && x.status === "error");
+    if (!j) return;
+    addQueue = addQueue.filter(x => x !== j);
+    if (kind !== "collection") setKind("collection");
+    if (item !== "card") setItem("card");
+    setMode("manual");
+    $("inSet").value = j.set; $("inNum").value = j.num; $("inQty").value = String(j.qty);
+    userFinish = j.finish; $("inFoil").value = j.finish;
+    $("inLang").value = j.lang; $("inCondition").value = j.condition;
+    if (G.locById(j.locationId)) $("inLoc").value = j.locationId;
+    manualPreview();
+    renderQueue();
+    $("inNum").focus();
   }
 
   // Finish, language and condition, only the ones that aren't the defaults.
@@ -753,23 +787,36 @@
 
   function renderQueue() {
     const box = $("queueBox"), list = $("queueList");
-    if (!addQueue.length) { box.hidden = true; list.innerHTML = ""; return; }
-    const pending = addQueue.filter(j => j.status === "queued" || j.status === "working").length;
-    const done = addQueue.filter(j => j.status === "added").length;
-    const bad = addQueue.filter(j => j.status === "error").length;
-    $("queueTitle").textContent = "Add queue — " + pending + " pending" +
-      (done ? ", " + done + " added" : "") + (bad ? ", " + bad + " failed" : "");
-    box.hidden = false;
+    const live = tally.filter(e => !e.undone);
+    box.hidden = kind !== "collection" || (!addQueue.length && !live.length);
+    $("queueTally").hidden = !live.length;
+    if (live.length) {
+      const copies = live.reduce((n, e) => n + e.qty, 0);
+      const value = live.reduce((v, e) => v + (e.price == null ? 0 : e.price * e.qty), 0);
+      $("tallyText").textContent = copies + (copies === 1 ? " card" : " cards") + " added · " + G.money(value);
+    }
+    if (!live.length) tallyOpen = false;
+    $("tallyToggle").setAttribute("aria-expanded", tallyOpen ? "true" : "false");
+    $("tallyToggle").textContent = tallyOpen ? "Hide list ▴" : "Show list ▾";
+    $("tallyList").hidden = !(tallyOpen && live.length);
+    $("tallyList").innerHTML = tallyOpen ? live.slice().reverse().map(e =>
+      '<div class="queue-item"><div class="qline"><span class="qname">' + e.qty + "× " +
+        UI.cardLink({ name: e.label, set: e.set, collector: e.num, finish: e.finish }, e.label) +
+        ' <span class="muted">' + G.esc(e.printing) + "</span></span>" + queueOpts(e) +
+        (e.price != null ? '<span class="muted mono">' + G.money(e.price) + "</span>" : "") +
+        '<span class="muted">' + G.esc(G.locName(e.locationId)) + "</span></div></div>").join("") : "";
     list.innerHTML = addQueue.map(j => {
-      const label = { queued: "IN QUEUE", working: "ADDING…", added: "ADDED ✓", error: "FAILED" }[j.status];
+      const label = { queued: "IN QUEUE", working: "ADDING…", error: "FAILED" }[j.status];
       return '<div class="queue-item"><div class="qline"><span class="st ' + j.status + '">' + label + "</span>" +
         '<span class="qname">' + j.qty + "× " +
           (j.label === String(j.set || "").toUpperCase() + " #" + j.num ? G.esc(j.label)
             : UI.cardLink({ name: j.label, set: j.set, collector: j.num, finish: j.finish }, j.label)) +
         ' <span class="muted">' + G.esc(j.printing) + "</span></span></div><div class=\"qmeta\">" + queueOpts(j) +
-        (j.status === "added" && j.price != null ? '<span class="muted">' + G.money(j.price) + "</span>" : "") +
-        (j.status === "error" ? '<span class="short-tag" title="' + G.esc(j.error) + '">' + G.esc(j.error.slice(0, 40)) + "</span>" : "") +
-        '<span class="muted">' + G.esc(G.locName(j.locationId)) + "</span></div></div>";
+        (j.status === "error" ? '<span class="qerr">' + G.esc(j.error) + "</span>" : "") +
+        '<span class="muted">' + G.esc(G.locName(j.locationId)) + "</span>" +
+        (j.status === "error" ? '<span class="qfix"><button class="small" data-fix="' + j.jid + '">Fix</button>' +
+          '<button class="small ghost" data-dismiss="' + j.jid + '">Dismiss</button></span>' : "") +
+        "</div></div>";
     }).join("");
   }
 
@@ -2708,10 +2755,17 @@
     $("btnAdd").onclick = submitAdd;
     ["inSet", "inNum", "inQty", "inLineCost"].forEach(id =>
       $(id).addEventListener("keydown", e => { if (e.key === "Enter") submitAdd(); }));
-    $("queueClear").onclick = () => {
-      addQueue = addQueue.filter(j => j.status === "queued" || j.status === "working");
-      renderQueue();
-    };
+    $("queueList").addEventListener("click", e => {
+      const b = e.target.closest && e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.fix) fixJob(b.dataset.fix);
+      else if (b.dataset.dismiss) { addQueue = addQueue.filter(j => j.jid !== b.dataset.dismiss); renderQueue(); }
+    });
+    // A click on Show list keeps focus where it was, so keying carries on.
+    $("tallyToggle").addEventListener("mousedown", e => e.preventDefault());
+    $("tallyToggle").onclick = () => { tallyOpen = !tallyOpen; renderQueue(); };
+    G.on("undo", syncTally);
+    renderQueue();
 
     $("srcMine").onclick = () => setKind("collection");
     $("srcBought").onclick = () => setKind("lot");

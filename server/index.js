@@ -32,6 +32,7 @@ const mpSales = require("./lib/mpSales");
 const auditStore = require("./lib/audit");
 const integrations = require("./lib/integrations");
 const mpAuth = require("./lib/mpAuth");
+const mpActivity = require("./lib/mpActivity");
 const priceRules = require("./lib/priceRules");
 const mailer = require("./lib/mailer");
 const digest = require("./lib/digest");
@@ -56,6 +57,7 @@ const mpShipAnnounce = require("./lib/mpShipAnnounce");
 const meta = require("./lib/meta");
 const supervisor = require("./lib/supervisor");
 const resetMailLib = require("./lib/resetMail");
+const desktop = require("./lib/desktop");
 
 const ROOT = path.resolve(__dirname, "..");
 const PUBLIC = path.join(ROOT, "public");
@@ -65,7 +67,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.05-02";
+const VERSION = "2026.12.07-04";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -117,10 +119,13 @@ function loadConfig() {
     if (e.code === "ENOENT") log("config: none found at " + file + " - using defaults (copy config.example.json to config.json to change them)");
     else { console.error("config: " + file + " could not be read - " + e.message); process.exit(1); }
   }
-  const cfg = deepMerge(DEFAULTS, raw);
+  // `"mode": "desktop"` (#519, server/lib/desktop.js) lays the desktop
+  // defaults over these; the file's own values still win over both.
+  const cfg = deepMerge(desktop.isDesktopConfig(raw) ? deepMerge(DEFAULTS, desktop.defaults()) : DEFAULTS, raw);
   // Environment wins, so a service unit or container can override without editing a file.
   if (process.env.PORT) cfg.port = Number(process.env.PORT);
-  if (process.env.GRIMOIRE_HOST) cfg.host = process.env.GRIMOIRE_HOST;
+  // Not in desktop mode: there the phones switch decides the host (main()).
+  if (process.env.GRIMOIRE_HOST && !desktop.isDesktopConfig(cfg)) cfg.host = process.env.GRIMOIRE_HOST;
   if (process.env.GRIMOIRE_DATA_DIR) cfg.dataDir = process.env.GRIMOIRE_DATA_DIR;
   if (process.env.GRIMOIRE_REGISTRATION) cfg.registration = process.env.GRIMOIRE_REGISTRATION;
   return cfg;
@@ -242,6 +247,7 @@ async function checkRestartRequest(server) {
   // same past-due request on its very first check and loop forever.
   await store.clearRestartRequest().catch(() => {});
   cards.flushLive();
+  await mpActivity.flushAll().catch(() => {});
   // Release the SQLite handle before spawning a replacement that will try
   // to open the exact same file - see prices.js's closeDb() for the real
   // incident (a WAL-mode database, unlike the old flat-JSON archive, stays
@@ -385,6 +391,9 @@ async function handle(req, res) {
   if (pathname.startsWith("/api/")) {
     const hit = match(method, pathname);
     if (!hit) { httpu.sendError(res, 404, "No such endpoint: " + method + " " + pathname); return; }
+    // #519: hosted-only routes don't exist in desktop mode, nor desktop-only
+    // ones on the hosted site (a kiosk is refused before this, as for any route).
+    const absent = desktop.on() ? desktop.hostedOnly(pathname) : !!hit.r.desktop;
     let user = null;
     let docOwner = null;
     if (kiosk || hit.r.kiosk) {
@@ -394,6 +403,8 @@ async function handle(req, res) {
       // screen at once (core.js api(), leaveForKiosk) instead of showing an error.
       if (!hit.r.kiosk) { httpu.sendJson(res, 403, { error: KIOSK_REFUSED, kiosk: true }); return; }
       docOwner = kiosk.ownerKey;
+    } else if (absent) {
+      httpu.sendError(res, 404, "No such endpoint: " + method + " " + pathname); return;
     } else if (!hit.r.open) {
       user = await auth.userFromRequest(req, CFG);
       if (!user) { httpu.sendError(res, 401, "Sign in first."); return; }
@@ -416,7 +427,9 @@ async function handle(req, res) {
       docOwner = await orgs.resolveDocOwner(user);
     }
     try {
-      await hit.r.handler({ req, res, url, params: hit.params, user, docOwner, kiosk });
+      // #515: a Mana Pool call this request makes is "you, on <page>" in the activity.
+      await mpActivity.runAs(mpActivity.fromRequest(req, user, kiosk),
+        () => hit.r.handler({ req, res, url, params: hit.params, user, docOwner, kiosk }));
     } catch (e) {
       // A deliberate application error (a bad password, a stale revision, a
       // config problem) always sets .status itself with a message that's
@@ -453,7 +466,8 @@ async function handle(req, res) {
   if (isAppPage) {
     const user = await auth.userFromRequest(req, CFG);
     if (!user) {
-      httpu.redirect(res, LANDING_PATHS.has(pathname) ? "/welcome.html" : "/login.html?next=" + encodeURIComponent(pathname + url.search));
+      // Desktop mode (#519) has no public landing page: straight to sign-in.
+      httpu.redirect(res, LANDING_PATHS.has(pathname) && !desktop.on() ? "/welcome.html" : "/login.html?next=" + encodeURIComponent(pathname + url.search));
       return;
     }
   }
@@ -544,6 +558,10 @@ route("GET", "/api/meta", async ({ req, res }) => {
     manapool: integrations.manapoolEnabled(),
     shipping: integrations.shippingEnabled(),
     restart: PENDING_RESTART,
+    // #519: pages hide what only the hosted site has (support tickets...).
+    desktop: desktop.on(),
+    // #519: the owner's password recovery works only in a browser on the PC itself.
+    recoverHere: desktop.on() && desktop.isLocalRequest(req),
     // BACKLOG.md #61: this doubles as the app's /health endpoint - already
     // what every page polls and what CLAUDE.md's own restart-verification
     // curl check uses, so a process alive long enough to answer with a
@@ -567,6 +585,9 @@ route("GET", "/api/auth/me", async ({ req, res }) => {
     personalPrefs: user.orgId ? ((await store.readPrefs(user.id)).uiPrefs || {}) : null,
     // #499: the desk-wide "Reconnect Mana Pool" banner, or null. Never a token.
     mpBanner: integrations.manapoolEnabled() ? mpAuth.banner(await store.readPrefs(user.id)) : null,
+    desktop: desktop.on(),
+    // #519: whether this account has a desktop recovery code (never the code).
+    recoveryCode: desktop.on() ? auth.hasDesktopRecovery(user) : undefined,
     cards: cards.status()
   });
 }, { open: true });
@@ -818,8 +839,10 @@ route("POST", "/api/auth/register", async ({ req, res }) => {
   if (orgMeta) {
     publicUser = await auth.setOrgMembership(user.id, orgMeta);
   }
+  // Desktop Grimoire (#519): the owner's recovery code, shown this once.
+  const recoveryCode = first && desktop.on() ? await auth.newDesktopRecovery(user.id) : undefined;
   const { sid, days } = await auth.createSession(user.id, CFG, req);
-  httpu.sendJson(res, 200, { user: publicUser, first },
+  httpu.sendJson(res, 200, { user: publicUser, first, recoveryCode },
     { "Set-Cookie": auth.sessionCookie(sid, CFG, days, req) });
   log("registered: " + user.username + (first ? " (first user - administrator)" : "") + (inviter ? " (invited by " + inviter.username + ")" : ""));
 }, { open: true });
@@ -1094,6 +1117,68 @@ route("POST", "/api/auth/email", async ({ req, res, user }) => {
   httpu.sendJson(res, 200, { ok: true, email: String(body.email == null ? "" : body.email).trim() });
 });
 
+/* ============================== Desktop password recovery (#519) ==============================
+   Desktop Grimoire sends no email, so an administrator who forgets the
+   password resets it on the PC itself (desktop.isLocalRequest: a loopback
+   socket and a loopback Host header) with the recovery code shown when the
+   account was made. A shared counter PC is why the code is needed too.
+   Throttled like sign-in. The reset ends every session of the account and
+   spends the code: a new one is shown in its place. Two-factor stays on: it
+   isn't what was forgotten, and its own recovery codes cover a lost phone. */
+const RECOVER_KEYS = ["recover:pc"];
+route("POST", "/api/desktop/recover", async ({ req, res }) => {
+  if (!desktop.isLocalRequest(req)) {
+    httpu.sendError(res, 403, "Resetting the owner's password works only on the computer Grimoire runs on."); return;
+  }
+  const body = await httpu.readJsonBody(req, 4096);
+  const wait = lockedFor(RECOVER_KEYS);
+  if (wait) {
+    httpu.sendJson(res, 429, { error: "Too many wrong recovery codes. Try again in " + Math.ceil(wait / 60) + " minute(s)." },
+      { "Retry-After": String(wait) });
+    return;
+  }
+  const target = await auth.findByDesktopRecovery(body.code);
+  if (!target) {
+    noteFailure(RECOVER_KEYS);
+    log("desktop recovery: wrong code");
+    await new Promise(r => setTimeout(r, 250));
+    httpu.sendError(res, 403, "That recovery code isn't right."); return;
+  }
+  const weak = auth.passwordProblem(body.password);
+  if (weak) { httpu.sendError(res, 400, weak); return; }
+  await auth.setPassword(target.id, body.password);
+  const ended = await auth.destroyAllSessions(target.id);
+  const recoveryCode = await auth.newDesktopRecovery(target.id);
+  clearFailures(RECOVER_KEYS);
+  log("desktop recovery: password reset for " + target.username + " (" + ended + " session(s) ended)");
+  httpu.sendJson(res, 200, { ok: true, username: target.username, twoFactor: auth.hasTwoFactor(target), recoveryCode });
+}, { open: true, desktop: true });
+
+// A new recovery code from Settings, replacing the old one. Password first,
+// like the 2FA recovery codes: a hijacked session must not be able to mint one.
+route("POST", "/api/desktop/recovery-code", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 4096);
+  if (!(await requirePassword(req, user, body.password, res))) return;
+  const recoveryCode = await auth.newDesktopRecovery(user.id);
+  log("desktop recovery: new code made by " + user.username);
+  httpu.sendJson(res, 200, { recoveryCode });
+}, { admin: true, desktop: true });
+
+/* An administrator sets a new password for another account (desktop only:
+   there's no reset email). Never your own (accountActionProblem). Ends every
+   session of that account. */
+route("POST", "/api/admin/users/:id/password", async ({ req, res, params, user }) => {
+  const body = await httpu.readJsonBody(req, 4096);
+  const target = await accountActionTarget(res, user, params.id);
+  if (!target) return;
+  const weak = auth.passwordProblem(body.password);
+  if (weak) { httpu.sendError(res, 400, weak); return; }
+  await auth.setPassword(target.id, body.password);
+  const ended = await auth.destroyAllSessions(target.id);
+  log("password for " + target.username + " set by " + user.role + " " + user.username + " (" + ended + " session(s) ended)");
+  httpu.sendJson(res, 200, { ok: true, signedOutSessions: ended });
+}, { admin: true, desktop: true });
+
 route("POST", "/api/auth/signout-everywhere", async ({ req, res, user }) => {
   const n = await auth.destroyAllSessions(user.id);
   httpu.sendJson(res, 200, { ok: true, sessions: n }, { "Set-Cookie": auth.clearCookie(CFG, req) });
@@ -1126,7 +1211,9 @@ route("POST", "/api/notifications/read-all", async ({ res, user }) => {
 });
 
 route("GET", "/api/notifications/settings", async ({ res, user }) => {
-  httpu.sendJson(res, 200, { groups: await notifications.settings(user.id) });
+  const groups = await notifications.settings(user.id);
+  // #519: desktop Grimoire has no support tickets to hear about.
+  httpu.sendJson(res, 200, { groups: desktop.on() ? groups.filter(g => g.id !== "support") : groups });
 });
 route("POST", "/api/notifications/settings", async ({ req, res, user }) => {
   const body = await httpu.readJsonBody(req, 1024);
@@ -1588,6 +1675,47 @@ route("POST", "/api/admin/restart", async ({ req, res, user }) => {
   httpu.sendJson(res, 200, { ok: true, at, reason });
 }, { admin: true });
 
+/* Desktop mode (#519): "Let phones on this Wi-Fi connect". Saved in the data
+   dir (desktop.json); it takes effect through the normal restart countdown,
+   since the listening address is fixed for a process's life. */
+const PHONES_REASON = { on: "Letting phones on this Wi-Fi connect", off: "Going back to this PC only" };
+async function desktopPhones() {
+  const ds = await desktop.readSettings(store);
+  const addresses = desktop.lanAddresses();
+  const listening = CFG.host === "0.0.0.0";
+  return {
+    lan: ds.lan, listening, port: CFG.port, addresses,
+    rfUrl: addresses.length ? "http://" + addresses[0] + ":" + CFG.port + "/rf/" : null,
+    restartAt: PENDING_RESTART ? PENDING_RESTART.at : null
+  };
+}
+route("GET", "/api/admin/desktop/phones", async ({ res }) => {
+  httpu.sendJson(res, 200, await desktopPhones());
+}, { admin: true, desktop: true });
+
+route("POST", "/api/admin/desktop/phones", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 1024);
+  if (typeof body.on !== "boolean") { httpu.sendError(res, 400, "Say whether phones may connect (on: true or false)."); return; }
+  const cur = await desktop.readSettings(store);
+  if (cur.lan !== body.on) await desktop.writeSettings(store, { lan: body.on, changedBy: user.username });
+  const listening = CFG.host === "0.0.0.0";
+  const ours = PENDING_RESTART && (PENDING_RESTART.reason === PHONES_REASON.on || PENDING_RESTART.reason === PHONES_REASON.off);
+  if (listening !== body.on) {
+    const at = Date.now() + 10 * 1000;
+    const reason = PHONES_REASON[body.on ? "on" : "off"];
+    await store.writeRestartRequest({ at, reason, requestedBy: user.username });
+    PENDING_RESTART = { at, reason, requestedBy: user.username };
+    log("[restart] requested by " + user.username + " - restarting in 10s (" + reason + ")");
+  } else if (ours) {
+    // Switched back before the restart: nothing to change, so no restart.
+    await store.clearRestartRequest();
+    PENDING_RESTART = null;
+    log("[restart] cancelled by " + user.username + " (phones switch is back as it was)");
+  }
+  if (cur.lan !== body.on) log("desktop mode: phones switch turned " + (body.on ? "on" : "off") + " by " + user.username);
+  httpu.sendJson(res, 200, await desktopPhones());
+}, { admin: true, desktop: true });
+
 route("POST", "/api/admin/restart/cancel", async ({ res, user }) => {
   await store.clearRestartRequest();
   PENDING_RESTART = null;
@@ -1673,6 +1801,7 @@ async function autoFileTicket(t) {
 let lastGithubSync = null;
 let githubSyncRunning = false;
 function githubSyncMinutes() {
+  if (desktop.on()) return 0;   // #519: never, whatever config.json says
   const n = jobHour((CFG.github || {}).syncMinutes);
   return Number.isFinite(n) && n >= 1 ? n : 0;
 }
@@ -3215,9 +3344,36 @@ route("GET", mpAuth.CALLBACK_PATH, async ({ req, res, url }) => {
   httpu.redirect(res, out.redirect);
 }, { open: true });
 
+// Disconnect and erase (#515): revokes, then deletes every stored token.
 route("POST", "/api/manapool/oauth/disconnect", async ({ res, user }) => {
-  httpu.sendJson(res, 200, await mpAuth.disconnect(user.id));
+  const out = await mpAuth.disconnect(user.id);
+  log("Mana Pool disconnected and erased by " + user.username);
+  httpu.sendJson(res, 200, out);
 });
+
+/* What Grimoire did with this account's Mana Pool access (#515, mpActivity.js):
+   newest first, worded; never a body, token or buyer. */
+route("GET", "/api/manapool/activity", async ({ res, user }) => {
+  httpu.sendJson(res, 200, { rows: await mpActivity.list(user.id, user.username),
+    keepDays: Math.round(mpActivity.MAX_AGE_MS / 86400000), maxRows: mpActivity.MAX_ROWS });
+});
+
+/* Desktop mode (#519): Mana Pool connects by the seller's own pasted email +
+   access token, for good (no sign-in, no grace week). A blank token keeps the
+   saved one; the token is sealed in prefs.json and never sent back. */
+route("POST", "/api/integrations/manapool", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 4096);
+  const rec = mpAuth.pastedRecord(body, (await store.readPrefs(user.id)).manapool);
+  if (!rec.email || !rec.accessToken) {
+    httpu.sendError(res, 400, "Enter the email you sign in to Mana Pool with and your Mana Pool access token."); return;
+  }
+  await store.updatePrefs(user.id, p => {
+    p.manapool = mpAuth.pastedRecord(body, p.manapool);
+    delete p.manapoolAuth;
+  });
+  log("Mana Pool access token saved by " + user.username);
+  httpu.sendJson(res, 200, { ok: true });
+}, { desktop: true });
 
 /* Grimoire's own Mana Pool app registration (#499): admin-only, same "blank
    keeps the saved secret, never echo it back" shape as /api/admin/github. */
@@ -3273,12 +3429,16 @@ route("GET", "/api/manapool/orders", async ({ res, url, user }) => {
   // symptom this fixes: pressing Fetch orders never changed an order's
   // status, only opening it (which always hits the single-order endpoint)
   // did; and the Ship-to column showed just the "US" default until clicked.
-  const [newOrders, openOrders] = await Promise.all([
+  const [newOrders, openOrders, recentOrders] = await Promise.all([
     integrations.manapoolOrders(mpAuth.credsFromPrefs(user.id, p), {
       status: url.searchParams.get("status") || undefined,
       since
     }),
-    integrations.manapoolOrders(mpAuth.credsFromPrefs(user.id, p), { needs_shipping: "true" })
+    integrations.manapoolOrders(mpAuth.credsFromPrefs(user.id, p), { needs_shipping: "true" }),
+    // #540: every order placed in the refund window, summaries only, for
+    // their current status (a shipped one Manapool later refunded or
+    // replaced). Never sinks the refresh.
+    integrations.manapoolOrders(mpAuth.credsFromPrefs(user.id, p), { since: integrations.refundWindowStart() }).catch(() => [])
   ]);
   // Manapool's needs_shipping=true above catches an unfulfilled/processing
   // order that's still open BY THEIR reckoning - but the moment an order
@@ -3303,6 +3463,14 @@ route("GET", "/api/manapool/orders", async ({ res, url, user }) => {
   // actually awaiting shipment (by either reckoning above), not the
   // seller's whole history.
   const details = await integrations.manapoolOrderDetails(mpAuth.credsFromPrefs(user.id, p), [...openIds]);
+  // #540: the light refund pass over orders that already went out (see
+  // integrations.refundRecheckIds): their status from the list call above,
+  // and the issue reports of a few of them.
+  const wentOutNow = new Map(recentOrders.filter(o => o.id && integrations.orderWentOut(o.status)).map(o => [o.id, o.status]));
+  const refundIds = integrations.refundRecheckIds(cached.orders, wentOutNow);
+  const checked = refundIds.length
+    ? await integrations.manapoolOrderReports(mpAuth.credsFromPrefs(user.id, p), refundIds).catch(() => ({ reports: new Map(), failed: new Set() }))
+    : { reports: new Map(), failed: new Set() };
   const live = [
     ...newOrders,
     ...[...openIds].map(id => details.get(id) || openOrdersById.get(id) || cachedById.get(id)).filter(Boolean)
@@ -3322,6 +3490,17 @@ route("GET", "/api/manapool/orders", async ({ res, url, user }) => {
       if (details.get(o.id) === o) stamp.paymentUnavailable = !o.payment;
       byId.set(o.id, Object.assign({}, byId.get(o.id) || {}, o, stamp));
     }
+    // #540: a newer "went out" status from the list call, then what the
+    // reports say was refunded. Only orders already cached; the list
+    // summary never replaces the cached detail (it has no lines).
+    const nowIso = new Date().toISOString();
+    for (const [id, status] of wentOutNow) {
+      const o = byId.get(id);
+      if (o && !details.has(id) && String(o.status) !== String(status)) byId.set(id, Object.assign({}, o, { status }));
+    }
+    // byId already has the freshest status (a detail, else the list call).
+    const stamps = integrations.refundStamps([...byId.values()], null, checked.reports, checked.failed, nowIso);
+    for (const [id, stamp] of stamps) byId.set(id, Object.assign({}, byId.get(id), stamp));
     store0.orders = [...byId.values()].sort((a, b) => String(b.placedAt).localeCompare(String(a.placedAt))).slice(0, 500);
     return store0.orders;
   });
@@ -3778,7 +3957,7 @@ async function runDueJobs() {
     jobs.rowPricesDay = day;
     await store.writeJobs(jobs);
     log("[job] daily inventory row price refresh");
-    try { await priceRules.runDailyPriceRefresh(auth, orgs); } catch (e) { log("[job] daily row price refresh failed: " + e.message); }
+    try { await mpActivity.asJob("Daily price refresh", () => priceRules.runDailyPriceRefresh(auth, orgs)); } catch (e) { log("[job] daily row price refresh failed: " + e.message); }
   }
 
   // Same slot as the card refresh above, and must complete before the price
@@ -3814,7 +3993,7 @@ async function runDueJobs() {
   // Per-user, unlike the two jobs above - each account has its own rules and
   // its own schedule, checked against bookkeeping in that user's prefs.json
   // rather than the single global jobs.json.
-  try { await priceRules.runDue(auth, orgs); } catch (e) { log("[job] bulk price schedule failed: " + e.message); }
+  try { await mpActivity.asJob("Price changes", () => priceRules.runDue(auth, orgs)); } catch (e) { log("[job] bulk price schedule failed: " + e.message); }
 
   // Daily digest email (server/lib/digest.js) - gated on jobs.pricesDay, so
   // it waits for today's MTGJSON price snapshot (mtgjsonHourLocal/Minute,
@@ -3880,7 +4059,7 @@ async function runDueJobs() {
     if (creds && !mpSales.busy() && Date.now() - lastTopup >= topupHours * 3600000) {
       jobs.mpSalesTopupAt = new Date().toISOString();
       await store.writeJobs(jobs);
-      try { await mpSales.topup(creds); } catch (e) { log("[job] Manapool sales top-up failed: " + e.message); }
+      try { await mpActivity.asJob("Selling fast sales check", () => mpSales.topup(creds)); } catch (e) { log("[job] Manapool sales top-up failed: " + e.message); }
     }
   } else mpSales.setTopupMode(false, "The cap top-up is turned off on this server, so sales are collected once a day.");
 }
@@ -4005,12 +4184,25 @@ async function main() {
   if (hasArg("--help") || hasArg("-h")) { help(); return; }
 
   CFG = loadConfig();
+  desktop.init(CFG);
   const dataDir = store.init(CFG);
   log("data directory: " + dataDir);
 
   if (hasArg("--where")) {
     console.log(dataDir);
     return;
+  }
+
+  // Desktop mode (#519): this PC only unless the phones switch is on, and
+  // nothing fetched from a host off the allowlist, whatever asks.
+  if (desktop.on()) {
+    const ds = await desktop.readSettings(store);
+    const want = desktop.listenHost(ds);
+    if (CFG.host !== want && CFG.host !== "127.0.0.1") log("desktop mode: config.json's host " + CFG.host + " is ignored; the phones switch decides");
+    CFG.host = want;
+    const allowed = desktop.guardFetch(CFG, log);
+    log("desktop mode: " + (ds.lan ? "phones on this Wi-Fi can connect" : "this PC only") +
+      "; outbound allowed to " + [...allowed].join(", "));
   }
 
   prices.init(CFG, { log: tagLog("prices") });
@@ -4096,7 +4288,7 @@ async function main() {
   // under its lock with a new rev (open tabs merge). A failure that could
   // pass retries on a later boot. See server/lib/orderFees.js.
   setTimeout(() => {
-    orderFees.backfillFeesOnce({ log })
+    mpActivity.asJob("Fees on older sales", () => orderFees.backfillFeesOnce({ log }))
       .then(r => { if (r && (r.filled || r.unfetchable || r.skipped || r.retry)) log("Manapool fees on older sales: filled " + r.filled + " in " + r.owners + " collection(s), fetched " + r.fetched + " order(s)" + (r.unfetchable ? ", " + r.unfetchable + " order(s) Manapool couldn't return (left as they are)" : "") + (r.skipped || r.retry ? (r.tries >= orderFees.MAX_TRIES ? "; gave up after " + r.tries + " tries" : "; runs again next boot") : "")); })
       .catch(e => log("Manapool fees on older sales failed (will retry next boot): " + e.message));
   }, 60 * 1000).unref();
@@ -4196,7 +4388,8 @@ async function main() {
     mpSales.stop();
     prices.closeDb();
     auth.flushPresence().catch(() => {});
-    server.close(() => process.exit(0));
+    // #515: the queued Mana Pool activity rows, written before the exit.
+    mpActivity.flushAll().catch(() => {}).then(() => server.close(() => process.exit(0)));
     setTimeout(() => process.exit(0), 4000).unref();
   };
   process.on("SIGINT", () => bye("SIGINT"));

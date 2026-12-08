@@ -45,6 +45,7 @@
     <!-- Honeypot (#238): off-screen and skipped by keyboard and screen
          readers; only a form-filling bot puts anything in it. -->
     <div class="hp" aria-hidden="true"><label>Website <input id="website" tabindex="-1" autocomplete="off"></label></div>
+    <label id="recoverWrap" hidden>Recovery code <input id="recoverCode" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. abcde-fghij-klmno-pqrst"></label>
     <label id="passwordWrap">Password <input id="password" type="password" autocomplete="current-password" aria-describedby="passwordHint">
       <span class="hint field-hint" id="passwordHint" hidden>At least 10 characters, with at least one letter and one number.</span></label>
     <label id="codeWrap" hidden>Authenticator code <input id="code" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="6-digit code, or a recovery code"></label>
@@ -56,6 +57,15 @@
       <button type="submit" id="submit" class="primary" style="flex:1;justify-content:center">Sign in</button>
     </div>
   </form>
+
+  <!-- Desktop Grimoire (#519): the owner's recovery code, shown once. -->
+  <div id="codePanel" hidden>
+    <div class="mono" id="codeShown" style="font-size:clamp(15px,4.5vw,20px);letter-spacing:.02em;white-space:nowrap;padding:12px;background:var(--well);border:1px solid var(--line);text-align:center;margin-bottom:14px"></div>
+    <div class="modal-actions">
+      <button type="button" id="codePrint" class="ghost">Print</button>
+      <button type="button" id="codeDone" class="primary" style="flex:1;justify-content:center">I've written it down</button>
+    </div>
+  </div>
 
   <div id="msg" class="status" role="status" aria-live="polite"></div>
   <div class="switch" id="forgotRow">

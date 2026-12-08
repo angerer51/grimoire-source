@@ -242,6 +242,7 @@
 
     const mp = d.manapool;
     const mpLine = !mp.featureOn ? "off — ask an administrator to enable it in config.json"
+      : mp.paste ? (mp.hasToken ? "connected" : "not connected — add your email and access token below")
       : mp.connected ? "connected"
       : mp.legacy ? "connected with an old access token — reconnect below"
       : mp.dead ? "disconnected — reconnect below"
@@ -253,6 +254,8 @@
       (registrationLine ? "<br>" + registrationLine : "");
 
     renderManapool(mp);
+    $("mpActGrp").hidden = !mp.featureOn;
+    if (mp.featureOn) loadMpActivity();
     $("pbShipper").value = d.pitneyBowes.shipperId || "";
     $("pbKey").value = ""; $("pbSecret").value = "";
 
@@ -262,8 +265,29 @@
   /* Mana Pool connects through Mana Pool's own sign-in (#499): Connect goes
      to their consent page and comes back here; nothing is typed in. */
   const longDay = iso => { try { return new Date(iso).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }); } catch (e) { return iso; } };
+  let lastMp = null;
   function renderManapool(mp) {
+    lastMp = mp;
     const st = $("mpState");
+    // Desktop Grimoire (#519): a pasted email + access token, for good; no sign-in page.
+    const paste = !!mp.paste;
+    $("mpPasteRow").hidden = !paste || !mp.featureOn;
+    $("mpSave").hidden = !paste || !mp.featureOn;
+    $("mpHintPaste").hidden = !paste;
+    $("mpHintSignIn").hidden = paste;
+    if (paste) {
+      st.innerHTML = !mp.featureOn ? '<span class="muted">Mana Pool is turned off on this computer.</span>'
+        : mp.hasToken ? '<span class="pill on">Connected</span> as ' + G.esc(mp.legacyEmail || "your Mana Pool account") + "."
+        : '<span class="muted">Not connected.</span>';
+      $("mpEmail").value = mp.legacyEmail || "";
+      $("mpToken").value = "";
+      $("mpGraceNote").hidden = true;
+      $("mpConnect").hidden = true;
+      $("mpConnectNoInv").hidden = true;
+      $("mpDisconnect").hidden = !mp.hasToken;
+      $("testMp").disabled = !(mp.featureOn && mp.hasToken);
+      return;
+    }
     let html;
     if (!mp.featureOn) html = '<span class="muted">Mana Pool is turned off on this server.</span>';
     else if (!mp.appReady && !mp.connected && !mp.legacy) html = '<span class="muted">An administrator needs to set up Grimoire\'s Mana Pool app (Admin → Mana Pool) before you can connect.</span>';
@@ -306,20 +330,74 @@
       btn.disabled = false;
     }
   }
+  /* Disconnect and erase (#515): ends the connection and deletes every
+     stored token; says where to make sure on Mana Pool's side. */
+  const MP_CONNECTED_APPS = "on Mana Pool under Integrations → Connected apps";
   async function disconnectManapool() {
-    const ok = await UI.confirmDialog("Grimoire stops reading your Mana Pool orders and changing your listings until you connect again. " +
-      "Your listings on Mana Pool stay as they are.", { title: "Disconnect Mana Pool?", danger: true, okLabel: "Disconnect" });
+    const paste = !!(lastMp && (lastMp.paste || lastMp.legacy));
+    const ok = await UI.confirmDialog("Grimoire stops reading your Mana Pool orders and changing your listings, and deletes " +
+      (paste ? "the Mana Pool email and access token saved here." : "the sign-in it keeps for your Mana Pool account.") +
+      " Your listings on Mana Pool, and the orders and sales already in Grimoire, stay as they are.\n\n" +
+      (paste ? "The access token itself keeps working on Mana Pool until you delete it in your Mana Pool seller account, where you made it."
+        : "To be sure, check " + MP_CONNECTED_APPS + ": Grimoire should no longer be listed."),
+    { title: "Disconnect and erase Mana Pool?", danger: true, okLabel: "Disconnect and erase" });
     if (!ok) return;
     const btn = $("mpDisconnect");
     btn.disabled = true;
     try {
       const out = await G.api("/api/manapool/oauth/disconnect", { method: "POST", body: {} });
-      UI.setStatus("intStatus", out.revoked || !out.error ? "Disconnected from Mana Pool."
-        : "Disconnected here, but Mana Pool didn't confirm it. To be sure, remove Grimoire on Mana Pool under Integrations → Connected apps.",
-      out.revoked || !out.error ? "ok" : "err");
+      const msg = out.pasted ? "Disconnected, and the saved access token is erased. Delete the token in your Mana Pool seller account too."
+        : out.revoked || !out.error ? "Disconnected, and the stored sign-in is erased. You can check " + MP_CONNECTED_APPS + "."
+        : "Erased here, but Mana Pool didn't confirm the disconnect. Remove Grimoire " + MP_CONNECTED_APPS + ".";
+      UI.setStatus("intStatus", msg, out.revoked || out.pasted || !out.error ? "ok" : "err");
     } catch (e) { UI.setStatus("intStatus", e.message, "err"); }
     btn.disabled = false;
     await loadIntegrations();
+  }
+
+  /* Mana Pool activity (#515): what Grimoire did with this connection. The
+     server folds repeats ("×24") and keeps 90 days; this draws 100 at a time. */
+  const MP_ACT_PAGE = 100;
+  let mpActRows = [], mpActShown = 0;
+  const logTime = d => d.toLocaleString(undefined, { month: "numeric", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+  const clockTime = d => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  function mpActWhen(r) {
+    const a = new Date(r.at), b = new Date(r.last);
+    if (r.count < 2 || b - a < 60000) return logTime(b);
+    return logTime(a) + " – " + (a.toDateString() === b.toDateString() ? clockTime(b) : logTime(b));
+  }
+  function mpActResult(code, quiet) {
+    if (code === "ok") return '<span class="pill on">OK</span>';
+    // An ordinary answer for that action (not listed, already shipped): neutral, not red.
+    if (quiet) return '<span class="pill" title="' + G.esc("Mana Pool answered " + code) + '">' + G.esc(quiet) + "</span>";
+    const word = code === "timeout" ? "Timed out" : code === "network" ? "No answer" : "Error " + code;
+    return '<span class="badge neg">' + G.esc(word) + "</span>";
+  }
+  function drawMpActivity() {
+    const body = $("mpActBody");
+    if (!mpActRows.length) {
+      body.innerHTML = UI.emptyRow(4, { icon: "generic", title: "No Mana Pool activity yet",
+        hint: "Calls show up here as Grimoire reads your orders or changes your listings." });
+      $("mpActMore").hidden = true;
+      return;
+    }
+    body.innerHTML = mpActRows.slice(0, mpActShown).map(r => "<tr>" +
+      "<td>" + G.esc(mpActWhen(r)) + "</td>" +
+      "<td>" + G.esc(r.action) + (r.count > 1 ? ' <span class="muted">×' + r.count.toLocaleString() + "</span>" : "") + "</td>" +
+      '<td class="hide-sm">' + G.esc(r.trigger) + "</td>" +
+      "<td>" + mpActResult(r.result, r.quiet) + "</td></tr>").join("");
+    $("mpActMore").hidden = mpActShown >= mpActRows.length;
+    $("mpActMoreText").textContent = "Showing " + Math.min(mpActShown, mpActRows.length).toLocaleString() + " of " + mpActRows.length.toLocaleString() + ".";
+  }
+  async function loadMpActivity() {
+    $("mpActBody").innerHTML = UI.skeletonRows(4, 3);
+    try {
+      mpActRows = (await G.api("/api/manapool/activity")).rows || [];
+      mpActShown = MP_ACT_PAGE;
+      drawMpActivity();
+    } catch (e) {
+      $("mpActBody").innerHTML = UI.emptyRow(4, { icon: "error", title: "Couldn't load the activity", hint: G.esc(e.message) });
+    }
   }
   // What Mana Pool's page sent back (?mp=... on the way back from it).
   const MP_RETURN = {
@@ -346,8 +424,15 @@
 
   function wireManapool() {
     $("mpConnect").onclick = () => connectManapool(false);
+    $("mpActReload").onclick = loadMpActivity;
+    $("mpActMoreBtn").onclick = () => { mpActShown += MP_ACT_PAGE; drawMpActivity(); };
     $("mpDisconnect").onclick = disconnectManapool;
     $("mpConnectNoInv").onclick = () => connectManapool(true);
+    UI.wireCredentialSave({
+      buttonId: "mpSave", statusId: "intStatus", url: "/api/integrations/manapool",
+      fields: [{ id: "mpEmail", key: "email" }, { id: "mpToken", key: "accessToken", secret: true }],
+      savedMsg: "Mana Pool connected. Press Test Mana Pool to check the token.", onSaved: loadIntegrations
+    });
     showManapoolReturn();
     UI.wireCredentialTest({
       buttonId: "testMp", statusId: "intStatus", url: "/api/manapool/status", workMsg: "Testing Mana Pool…",
@@ -378,7 +463,8 @@
     if (!G.isModerator) return;
     $("adminSection").hidden = false;
     $("adminNote").textContent = G.isAdmin
-      ? "Accounts, support tickets, invites, outgoing email, GitHub, the card database, price snapshots and server restart all live there."
+      ? (G.desktop ? "Accounts, invites, phones on this Wi-Fi, the card database, price snapshots and restart all live there."
+        : "Accounts, support tickets, invites, outgoing email, GitHub, the card database, price snapshots and server restart all live there.")
       : "You can view accounts and help with tickets there.";
   }
 
@@ -798,6 +884,49 @@
     };
   }
 
+  /* Desktop Grimoire's recovery code (#519): an administrator's way back in
+     without email, on the PC itself. Password first; the new code is shown
+     once and replaces the old one. */
+  async function wireRecoveryCode() {
+    if (!G.desktop || !G.isAdmin) return;
+    $("rcRow").hidden = false;
+    $("rcHint").hidden = false;
+    const refresh = async () => {
+      let me = null;
+      try { me = await G.api("/api/auth/me"); } catch (e) { /* leave it blank */ }
+      $("rcStatus").textContent = me ? (me.recoveryCode ? "· set" : "· none yet") : "";
+      $("rcStatus").className = me && !me.recoveryCode ? "warn" : "muted";
+    };
+    refresh();
+    UI.ensureModal("rcModal", "", '<h3>Your new recovery code</h3>' +
+      '<div class="hint" style="margin-top:0">Write it down or print it, and keep it somewhere safe away from this computer. ' +
+        "Your old code no longer works. <b>It won't be shown again.</b></div>" +
+      '<div class="mono" id="rcCode" style="font-size:clamp(15px,4.5vw,20px);letter-spacing:.02em;white-space:nowrap;padding:12px;margin:12px 0;background:var(--well);' +
+        'border:1px solid var(--line);text-align:center"></div>' +
+      '<div class="modal-actions"><button id="rcPrint" class="ghost" type="button">Print</button><span class="spacer"></span>' +
+        '<button id="rcDone" class="primary" type="button">I\'ve written it down</button></div>');
+    $("rcDone").onclick = () => { UI.hideModal("rcModal"); $("rcCode").textContent = ""; refresh(); };
+    // Printed through G.printList's own popup, like every other print in the app.
+    $("rcPrint").onclick = () => {
+      try {
+        G.printList("Grimoire recovery code", ["Account", "Recovery code"],
+          [[G.esc((G.me && G.me.username) || ""), '<b style="font:bold 20px Consolas,monospace;letter-spacing:.06em">' + G.esc($("rcCode").textContent) + "</b>"]],
+          "If you forget your password: Forgot password? on the sign-in page, on the computer Grimoire runs on. Keep this away from that computer.");
+      } catch (e) { UI.toast(e.message, "err"); }
+    };
+    $("rcNew").onclick = async () => {
+      const password = await UI.promptDialog("Your password", { title: "Make a new recovery code", password: true, okLabel: "Make a new code" });
+      if (password == null) return;
+      $("rcNew").disabled = true;
+      try {
+        const r = await G.api("/api/desktop/recovery-code", { method: "POST", body: { password } });
+        $("rcCode").textContent = r.recoveryCode;
+        UI.showModal("rcModal", "rcDone");
+      } catch (e) { UI.setStatus("acctStatus", e.message, "err"); }
+      $("rcNew").disabled = false;
+    };
+  }
+
   /* Two-factor sign-in (BACKLOG #51; server/lib/totp.js + auth.js). One
      modal, three steps for turning it on - password, scan + first code,
      save recovery codes - reused for "new recovery codes" (password, then
@@ -976,6 +1105,7 @@
     wireDigest();
     wireNotifGroups();
     wireTwoFactor();
+    wireRecoveryCode();
     $("pwSave").onclick = changePassword;
     $("signOutAll").onclick = async () => {
       const ok = await UI.confirmDialog("Sign out of every device, including this one?", { title: "Sign out everywhere?" });

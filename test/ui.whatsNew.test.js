@@ -19,9 +19,10 @@ const ID = "mp-mark-shipped";
 // #476: the second tutorial. The #455 tests below treat it as finished unless
 // a test passes shipDue, so they keep testing one tutorial at a time.
 const SHIP = "shipping-costs";
-const withShip = (prefs, due, ptDue, mpcDue, rpDue) => {
+const withShip = (prefs, due, ptDue, mpcDue, rpDue, mpaDue) => {
   const p = Object.assign({}, prefs || {});
-  p.whatsNewDone = [].concat(p.whatsNewDone || [], due ? [] : [SHIP], ptDue ? [] : [PT], mpcDue ? [] : [MPC], rpDue ? [] : [RP]);
+  p.whatsNewDone = [].concat(p.whatsNewDone || [], due ? [] : [SHIP], ptDue ? [] : [PT], mpcDue ? [] : [MPC], rpDue ? [] : [RP],
+    mpaDue ? [] : [MPA]);
   return p;
 };
 // #497: the third tutorial, also treated as finished here (it has its own test below).
@@ -30,7 +31,9 @@ const PT = "pricing-portfolio-tabs";
 const MPC = "mp-connect";
 // #538: the fifth (rule presets), finished here too unless a test passes rpDue.
 const RP = "rule-presets";
-const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP);
+// #515: the sixth (Mana Pool activity), finished here too unless a test passes mpaDue.
+const MPA = "mp-activity";
+const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA);
 const OLD = "2026-01-01T00:00:00Z";
 
 async function open(o) {
@@ -43,11 +46,11 @@ async function open(o) {
     realUI: true,
     routes: async url => {
       if (url === "/api/meta") return { version: "test", restart: null };
-      if (url === "/api/auth/me") return { user, personalPrefs: org ? withShip(opts.personalPrefs, opts.shipDue, opts.ptDue, opts.mpcDue, opts.rpDue) : null };
+      if (url === "/api/auth/me") return { user, personalPrefs: org ? withShip(opts.personalPrefs, opts.shipDue, opts.ptDue, opts.mpcDue, opts.rpDue, opts.mpaDue) : null };
       if (url === "/api/collection") {
         return { rev: 1, savedAt: null, owner: org ? "store:st1" : "u1",
           state: { cards: [{ id: "c1", name: "X", set: "s", collector: "1", quantity: 1 }], pickLists: opts.pickLists || [],
-            settings: Object.assign({ tutorialSeen: true }, org ? opts.settings || {} : withShip(opts.settings, opts.shipDue, opts.ptDue, opts.mpcDue, opts.rpDue)) } };
+            settings: Object.assign({ tutorialSeen: true }, org ? opts.settings || {} : withShip(opts.settings, opts.shipDue, opts.ptDue, opts.mpcDue, opts.rpDue, opts.mpaDue)) } };
       }
       if (url === "/api/integrations") return { manapool: mp };
       return {};
@@ -254,4 +257,15 @@ test("#538: the rule presets tutorial is for everyone, Simple mode too; pictures
   assert.equal(full.page.$("wnTitle").textContent, "Rule presets, Copy / Paste rule and Commander conditions");
   const simple = await open({ org: true, rpDue: true, personalPrefs: done, settings: { simpleMode: true } });
   assert.equal(simple.shown, true, "putaway rules are in Simple mode too");
+});
+
+test("#515: the Mana Pool activity tutorial is for Mana Pool sellers; pictures in public/img", async () => {
+  const fs = require("fs");
+  for (const n of [1, 2]) assert.ok(fs.existsSync(path.join(__dirname, "..", "public", "img", "whats-new-mp-activity-" + n + ".webp")));
+  const done = { whatsNewDone: [ID] };
+  const seller = await open({ org: true, mpaDue: true, personalPrefs: done });
+  assert.equal(seller.shown, true);
+  assert.equal(seller.page.$("wnTitle").textContent, "See what Grimoire did on your Mana Pool");
+  const none = await open({ org: true, mpaDue: true, personalPrefs: done, manapool: { hasToken: false } });
+  assert.equal(none.shown, false, "no Mana Pool: no tutorial");
 });

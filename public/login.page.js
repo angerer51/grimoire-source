@@ -3,7 +3,9 @@
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 // "login" | "register" | "forgot" | "reset" | "request" (ask for an invite,
-// #238) | "requested" (that request sent: the form is gone)
+// #238) | "requested" (that request sent: the form is gone) | "recover"
+// (desktop Grimoire, on its own PC: recovery code + new password, #519) |
+// "code" (a desktop recovery code shown once: the form is gone)
 let mode = "login";
 let meta = { registration: "invite" };
 let resetToken = "";
@@ -19,18 +21,23 @@ function setMode(m) {
   const reset = m === "reset";
   const request = m === "request";
   const requested = m === "requested";
+  const recover = m === "recover";
+  const showCode = m === "code";
   // Sign-up needs an invite code (not the very first account, and not in
   // open or closed mode). Only then is there anything to request.
   const inviteOnly = meta.registration === "invite" && !meta.first;
 
-  $("form").hidden = requested;
-  $("usernameWrap").hidden = forgot || reset || request;
+  $("form").hidden = requested || showCode;
+  $("codePanel").hidden = !showCode;
+  $("recoverWrap").hidden = !recover;
+  $("usernameWrap").hidden = forgot || reset || request || recover;
   $("displayWrap").hidden = !reg;
   $("reqNameWrap").hidden = !request;
   $("reqNoteWrap").hidden = !request;
   // Email is asked for at sign-up too (optional): it's how password reset
   // and the daily digest reach you. The digest checkbox only matters with it.
-  $("emailWrap").hidden = !(forgot || reg || request);
+  // Desktop Grimoire (#519) sends no email: no reset link, no digest, no address to ask for at sign-up.
+  $("emailWrap").hidden = !(forgot || reg || request) || (reg && !!meta.desktop);
   $("emailLabel").textContent = reg
     ? "Email (optional) — needed to reset your password and for the daily digest"
     : request ? "Email — your invite will be sent here" : "Email";
@@ -41,14 +48,15 @@ function setMode(m) {
     if (reg) $(f).setAttribute("aria-describedby", f + "Hint");
     else $(f).removeAttribute("aria-describedby");
   }
-  $("digestWrap").hidden = !reg;
+  $("digestWrap").hidden = !reg || !!meta.desktop;
   $("passwordWrap").hidden = forgot || request;
-  $("password2Wrap").hidden = !(reg || reset);
+  $("password2Wrap").hidden = !(reg || reset || recover);
   // Open mode still honours a code from an invite link (#135), so it shows
   // there too: one the server turns down can be seen and cleared.
   $("inviteWrap").hidden = !(reg && (inviteOnly || (invited && !meta.first)));
-  $("password").autocomplete = reg || reset ? "new-password" : "current-password";
-  $("forgotRow").hidden = !(m === "login");
+  $("password").autocomplete = reg || reset || recover ? "new-password" : "current-password";
+  // Desktop Grimoire: no reset email; on its own PC, the recovery code instead (#519).
+  $("forgotRow").hidden = !(m === "login") || (!!meta.desktop && !meta.recoverHere);
   // Sign-up without a code offers the request form; the request form leads
   // back to sign-up for anyone who has a code after all. Someone who came
   // through an invite link has one, so they see it only once the server has
@@ -61,10 +69,13 @@ function setMode(m) {
   $("codeWrap").hidden = true;
   $("code").value = "";
 
-  $("submit").textContent = forgot ? "Send reset link" : reset ? "Set new password" :
+  $("submit").textContent = forgot ? "Send reset link" : reset || recover ? "Set new password" :
     request ? "Request an invite" :
     reg ? (meta.first ? "Create the first account" : "Create account") : "Sign in";
-  if (forgot || reset || request || requested) {
+  if (showCode) {
+    $("switchText").textContent = "";
+    $("switchBtn").hidden = true;
+  } else if (forgot || reset || request || requested || recover) {
     $("switchText").textContent = "";
     $("switchBtn").textContent = "Back to sign in";
     $("switchBtn").hidden = false;
@@ -74,7 +85,13 @@ function setMode(m) {
     $("switchBtn").hidden = !!meta.first || (!reg && meta.registration === "closed");
   }
 
-  $("tag").textContent = forgot
+  $("tag").textContent = recover
+    ? "Forgot the owner's password? Enter the recovery code you wrote down when Grimoire was set up, and a new password. " +
+      "Staff: ask the owner to set a new password for you under Admin → Accounts."
+    : showCode
+    ? "Your recovery code. Write it down or print it, and keep it somewhere safe away from this computer. " +
+      "If you ever forget your password, Forgot password? on this computer asks for it. It's shown only this once."
+    : forgot
     ? "Enter the email on your account and we'll send a link to reset your password."
     : reset
       ? "Choose a new password — at least ten characters, with a letter and a number."
@@ -143,6 +160,7 @@ function say(text, cls, list) {
 // Where the cursor goes when the form changes shape: its first field.
 function focusFirst() {
   (mode === "forgot" ? $("email") : mode === "reset" ? $("password") : mode === "request" ? $("reqName")
+    : mode === "recover" ? $("recoverCode") : mode === "code" ? $("codeDone")
     : mode === "requested" ? $("switchBtn") : $("username")).focus();
 }
 
@@ -168,7 +186,18 @@ $("switchBtn").onclick = () => {
   setMode(mode === "login" ? "register" : "login"); // forgot/reset: back to sign in
   focusFirst();
 };
-$("forgotBtn").onclick = () => { setMode("forgot"); focusFirst(); };
+$("forgotBtn").onclick = () => { setMode(meta.desktop ? "recover" : "forgot"); focusFirst(); };
+
+/* Desktop Grimoire (#519): show a recovery code once, then go on. */
+let afterCode = null;
+function showRecoveryCode(code, then) {
+  $("codeShown").textContent = code;
+  afterCode = then;
+  setMode("code");
+  focusFirst();
+}
+$("codePrint").onclick = () => window.print();
+$("codeDone").onclick = () => { const go = afterCode; afterCode = null; if (go) go(); };
 $("requestBtn").onclick = () => { setMode(mode === "request" ? "register" : "request"); focusFirst(); };
 
 $("form").onsubmit = async e => {
@@ -203,6 +232,27 @@ $("form").onsubmit = async e => {
       $("submit").disabled = false;
       return;
     }
+    if (mode === "recover") {
+      say("Setting your new password…", "work");
+      const code = $("recoverCode").value.trim();
+      const password = $("password").value;
+      if (!code) throw new Error("Enter your recovery code.");
+      if (password !== $("password2").value) throw new Error("The two passwords do not match.");
+      const weak = passwordProblem(password);
+      if (weak) throw new Error(weak);
+      const r = await post("/api/desktop/recover", { code, password });
+      $("recoverCode").value = ""; $("password").value = ""; $("password2").value = "";
+      $("submit").disabled = false;
+      // The old code is spent: the new one is shown in its place.
+      showRecoveryCode(r.recoveryCode, () => {
+        setMode("login");
+        $("username").value = r.username || "";
+        say("Password changed for " + (r.username || "the owner") + ". Sign in with it" + (r.twoFactor ? " and your authenticator code." : "."), "ok");
+        $("password").focus();
+      });
+      say("Password changed. Your old recovery code no longer works: this is the new one.", "ok");
+      return;
+    }
     if (mode === "reset") {
       say("Setting your new password…", "work");
       const password = $("password").value;
@@ -232,7 +282,7 @@ $("form").onsubmit = async e => {
     if (mode === "register") {
       // The server checks the repeat (password2), so a mismatch is listed
       // with every other problem in one answer (#242).
-      await post("/api/auth/register", {
+      const made = await post("/api/auth/register", {
         username, password, password2: $("password2").value,
         displayName: $("displayName").value.trim(),
         email: $("email").value.trim(),
@@ -244,6 +294,12 @@ $("form").onsubmit = async e => {
       // A brand-new account, unconditionally - the tutorial is the first
       // thing that happens after creation, ?next= included (it finishes by
       // sending you to /index.html itself, not back to whatever ?next= was).
+      if (made && made.recoveryCode) {
+        // Desktop Grimoire's first account (#519): its recovery code, once.
+        $("submit").disabled = false;
+        showRecoveryCode(made.recoveryCode, () => { location.href = "/tutorial.html"; });
+        return;
+      }
       location.href = "/tutorial.html";
       return;
     }
@@ -281,6 +337,8 @@ $("form").onsubmit = async e => {
   try {
     meta = await (await fetch("/api/meta", { credentials: "same-origin" })).json();
     meta.first = !!meta.firstRun;
+    // Desktop Grimoire (#519) has no public landing page to point at.
+    if (meta.desktop) document.querySelectorAll(".home-link").forEach(el => { el.hidden = true; });
     const me = await (await fetch("/api/auth/me", { credentials: "same-origin" })).json();
     if (me && me.user) {
       location.href = safeNext();

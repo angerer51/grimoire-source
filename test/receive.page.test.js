@@ -600,7 +600,8 @@ test("#398: Enter before the preview: a locked finish that doesn't fit is called
   addOne(page);
   await settle(30);
   assert.match(page.$("entryStatus").textContent, /doesn't come in Foil, so it went in as Non-foil/);
-  assert.match(page.$("queueList").innerHTML, /Not Foil/);
+  await page.$("tallyToggle").fire("click");
+  assert.match(page.$("tallyList").innerHTML, /Not Foil/);
   assert.equal(page.G.state.cards[0].finish, "nonfoil", "the saved finish is the one the printing has");
   assert.equal(page.$("inFoil").value, "foil", "the lock holds for the next card");
 });
@@ -734,4 +735,81 @@ test("#444: Mana Pool order shows just the receipt, no inner tabs", async () => 
   assert.equal(page.$("rcptTabs").hidden, true);
   assert.equal(page.$("lotPane").hidden, false);
   assert.equal(page.$("floorSection").hidden, true);
+});
+
+/* ---------- Add queue tally (#391) ---------- */
+async function tallyPage() {
+  const page = await keepPage();
+  page.G.lookupCard = async (set, num) => {
+    if (num === "999") throw new Error("Card not found");
+    return NONFOIL_ONLY(set, num);
+  };
+  return page;
+}
+async function addCard(page, num, qty) {
+  page.$("inSet").value = "c21"; page.$("inNum").value = num; page.$("inQty").value = String(qty || 1);
+  page.$("btnAdd").onclick();
+  await settle(30);
+}
+const click = (page, id, key, jid) => { const el = page.$(id); el.closest = () => ({ dataset: { [key]: jid } }); return el.fire("click"); };
+
+test("#391: added cards leave the queue and land on a one-line tally, by quantity and value", async () => {
+  const page = await tallyPage();
+  assert.equal(page.$("queueBox").hidden, true, "hidden until the first add");
+  await addCard(page, "1", 2);
+  for (let i = 2; i <= 30; i++) await addCard(page, String(i), 1);
+  assert.equal(page.$("queueList").innerHTML, "", "30 adds, no rows");
+  assert.equal(page.$("queueBox").hidden, false);
+  assert.match(page.$("tallyText").textContent, /^31 cards added · \$90\.52$/);
+  assert.equal(page.$("tallyList").hidden, true);
+  assert.equal(page.$("tallyToggle").getAttribute("aria-expanded"), "false");
+  await page.$("tallyToggle").fire("click");
+  assert.equal(page.$("tallyToggle").getAttribute("aria-expanded"), "true");
+  assert.equal(page.$("tallyList").hidden, false);
+  const html = page.$("tallyList").innerHTML;
+  assert.ok(html.indexOf("#30") > -1 && html.indexOf("#30") < html.indexOf("#2 "), "newest first");
+  await page.$("tallyToggle").fire("click");
+  assert.equal(page.$("tallyList").hidden, true);
+});
+
+test("#391: Undo takes an add off the tally and the list, Redo puts it back", async () => {
+  const page = await tallyPage();
+  await addCard(page, "1", 1);
+  await addCard(page, "2", 3);
+  assert.match(page.$("tallyText").textContent, /^4 cards added · \$11\.68$/);
+  page.G.undo();
+  assert.match(page.$("tallyText").textContent, /^1 card added · \$2\.92$/);
+  page.G.undo();
+  assert.equal(page.$("queueBox").hidden, true);
+  page.G.redo();
+  assert.match(page.$("tallyText").textContent, /^1 card added/);
+  page.G.redo();
+  assert.match(page.$("tallyText").textContent, /^4 cards added · \$11\.68$/);
+  // A new add after an Undo ends the Redo list for good.
+  page.G.undo();
+  await addCard(page, "3", 1);
+  assert.match(page.$("tallyText").textContent, /^2 cards added/);
+});
+
+test("#391: a failed card stays through later adds; Fix puts it back in the form, Dismiss removes it", async () => {
+  const page = await tallyPage();
+  page.$("inFoil").value = "foil"; page.$("inFoil").onchange();
+  page.$("inCondition").value = "LP";
+  await addCard(page, "999", 3);
+  await addCard(page, "1", 1);
+  await addCard(page, "2", 1);
+  assert.match(page.$("queueList").innerHTML, /FAILED/);
+  assert.match(page.$("queueList").innerHTML, /Card not found/);
+  assert.match(page.$("tallyText").textContent, /^2 cards added/);
+  const jid = /data-fix="(q\d+)"/.exec(page.$("queueList").innerHTML)[1];
+  await click(page, "queueList", "fix", jid);
+  assert.equal(page.$("inNum").value, "999");
+  assert.equal(page.$("inSet").value, "c21");
+  assert.equal(page.$("inQty").value, "3");
+  assert.equal(page.$("inCondition").value, "LP");
+  assert.doesNotMatch(page.$("queueList").innerHTML, /FAILED/);
+  await addCard(page, "999", 1);
+  const jid2 = /data-dismiss="(q\d+)"/.exec(page.$("queueList").innerHTML)[1];
+  await click(page, "queueList", "dismiss", jid2);
+  assert.equal(page.$("queueList").innerHTML, "");
 });

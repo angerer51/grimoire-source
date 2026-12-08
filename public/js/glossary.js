@@ -166,7 +166,7 @@
   function hrefFor(t) { return "/help.html#g-" + t.id; }
 
   // Wraps the glossary words in one text node. Returns how many were linked.
-  // preview: inside a link, a form label or a sortable header a real <a> would
+  // preview: inside a link, a form label or any table header a real <a> would
   // navigate (or steal the click), so the word gets a preview-only <span>: same
   // popover on hover or tap, no href, not a Tab stop, and the click passes through.
   function linkTextNode(node, matcher, doc, preview) {
@@ -191,7 +191,7 @@
   }
 
   // Links glossary words under `root`. opts: { simple, doc, preview }. Returns the count.
-  // preview: true when root itself sits inside a link, label or sortable header.
+  // preview: true when root itself sits inside a link, label or table header.
   // links: also scan inside links (as preview spans); the page scan leaves links alone.
   function linkTree(root, opts) {
     opts = opts || {};
@@ -208,14 +208,13 @@
           if (k.nodeValue && k.nodeValue.length > 2) textNodes.push([k, ctx.preview]);
         } else if (k.nodeType === 1) {
           const tag = String(k.tagName || "").toUpperCase();
-          if (tag === "A" && opts.links) { walk(k, { simple: ctx.simple, sortTable: ctx.sortTable, preview: true }); continue; }
+          if (tag === "A" && opts.links) { walk(k, { simple: ctx.simple, preview: true }); continue; }
           if (skipElement(k, ctx)) continue;
-          const sortTable = ctx.sortTable || (tag === "TABLE" && typeof k.hasAttribute === "function" && k.hasAttribute("data-sort"));
-          const preview = ctx.preview || tag === "LABEL" || (tag === "TH" && sortTable);
-          walk(k, (sortTable === ctx.sortTable && preview === ctx.preview) ? ctx : { simple: ctx.simple, sortTable, preview });
+          const preview = ctx.preview || tag === "LABEL" || tag === "TH";
+          walk(k, preview === ctx.preview ? ctx : { simple: ctx.simple, preview });
         }
       }
-    })(root, { simple: !!opts.simple, sortTable: !!opts.sortTable, preview: !!opts.preview });
+    })(root, { simple: !!opts.simple, preview: !!opts.preview });
     let n = 0;
     textNodes.forEach(t => { n += linkTextNode(t[0], matcher, doc, t[1]); });
     return n;
@@ -326,13 +325,12 @@
 
   // Links one element's own text right after a page draws it (Dashboard tile labels,
   // the Inventory grid header). Only for text Grimoire wrote, never user data.
-  // Words inside a link, label or sortable header become preview-only spans.
+  // Words inside a link, label or any table header become preview-only spans.
   function link(el, opts) {
     if (!el) return 0;
     opts = opts || {};
-    const inside = typeof el.closest === "function" ? el.closest("a, label, table[data-sort] th") : null;
-    const sortTable = typeof el.closest === "function" && !!el.closest("table[data-sort]");
-    return linkTree(el, { simple: !!opts.simple, doc: document, links: true, preview: !!inside, sortTable });
+    const inside = typeof el.closest === "function" ? el.closest("a, label, th") : null;
+    return linkTree(el, { simple: !!opts.simple, doc: document, links: true, preview: !!inside });
   }
 
   // The one call from UI.boot(): link the page's own text, once, and wire the preview.

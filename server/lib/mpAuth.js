@@ -23,7 +23,11 @@
    - The old pasted email + token (prefs.manapool) keep working for 7 days
      from when this release could first be used (the admin saving the app's
      credentials: before that nobody can connect), then sweepLegacy() deletes
-     them. Connecting deletes them at once. No new paste-a-token path exists.
+     them. Connecting deletes them at once. No new paste-a-token path exists
+     on the hosted site.
+   - Desktop mode (#519, desktop.js) is the other way round: no sign-in (it
+     would need an app registered with Mana Pool per install), and the pasted
+     email + token is the normal connection, with no grace week and no sweep.
 
    The auth server, its paths and the scopes are config values
    (config.manapool.oauth) with defaults, since Mana Pool's scope list is
@@ -31,6 +35,8 @@
 
 const crypto = require("crypto");
 const store = require("./store");
+const desktop = require("./desktop");
+const mpActivity = require("./mpActivity");
 
 let cfg = {};
 let log = () => {};
@@ -78,10 +84,12 @@ const inventoryWriteScope = () => String(oa().inventoryWriteScope || "inventory:
 function redirectUri() {
   return oa().redirectUri || (String((cfg && cfg.baseUrl) || "").replace(/\/+$/, "") + CALLBACK_PATH);
 }
-const appReady = () => !!(app.clientId && app.hasSecret);
+const appReady = () => !desktop.on() && !!(app.clientId && app.hasSecret);
 
-/* When the old pasted tokens stop working: 7 days after graceStartAt. */
+/* When the old pasted tokens stop working: 7 days after graceStartAt.
+   Never, in desktop mode: there the pasted token is how Mana Pool connects. */
 function cutoffAt() {
+  if (desktop.on()) return null;
   const t = Date.parse(app.graceStartAt || "");
   return Number.isFinite(t) ? new Date(t + GRACE_MS).toISOString() : null;
 }
@@ -90,6 +98,14 @@ function legacyCutOff(now) {
   return !!c && (now || Date.now()) >= Date.parse(c);
 }
 const hasLegacy = prefs => !!(prefs && prefs.manapool && prefs.manapool.email && prefs.manapool.accessToken);
+/* A pasted email + token (#519, desktop mode only): what goes into prefs.manapool. */
+function pastedRecord(body, cur) {
+  const c = cur || {};
+  return {
+    email: body.email != null ? String(body.email).trim().slice(0, 320) : (c.email || ""),
+    accessToken: body.accessToken ? String(body.accessToken).trim().slice(0, 500) : (c.accessToken || "")
+  };
+}
 const liveAuth = prefs => {
   const a = prefs && prefs.manapoolAuth;
   return a && !a.dead && a.refreshToken ? a : null;
@@ -113,7 +129,7 @@ function credsFromPrefs(userId, prefs) {
       oauth: { token: stale => accessToken(userId, stale) } };
   }
   if (hasLegacy(prefs) && !legacyCutOff()) {
-    return { email: prefs.manapool.email, accessToken: prefs.manapool.accessToken, legacy: true };
+    return { userId: String(userId), email: prefs.manapool.email, accessToken: prefs.manapool.accessToken, legacy: true };
   }
   const d = prefs && prefs.manapoolAuth && prefs.manapoolAuth.dead;
   return d ? { dead: d.reason || "refused" } : {};
@@ -132,11 +148,19 @@ function canWriteInventory(creds) {
 }
 
 /* ------------------------------ token endpoint ------------------------------ */
-async function tokenRequest(url, form) {
+/* Every call to Mana Pool's sign-in server goes through here, and lands in
+   userId's Mana Pool activity as `action` (#515, mpActivity.js). */
+async function tokenRequest(url, form, userId, action) {
+  let failed = null;
+  try { return await tokenCall(url, form); }
+  catch (e) { failed = e; throw e; }
+  finally { if (!(failed && failed.notSent)) mpActivity.record(userId, action, mpActivity.resultOf(failed), 0); }
+}
+async function tokenCall(url, form) {
   const full = await store.readManapoolApp();
   if (!full.clientId || !full.clientSecret) {
     throw Object.assign(new Error("Grimoire isn't registered with Mana Pool yet. An administrator needs to enter the " +
-      "Mana Pool app's client ID and secret on the Admin page."), { status: 501 });
+      "Mana Pool app's client ID and secret on the Admin page."), { status: 501, notSent: true });
   }
   // RFC 6749 2.3.1: each part form-encoded, then Basic.
   const basic = Buffer.from(encodeURIComponent(full.clientId) + ":" + encodeURIComponent(full.clientSecret)).toString("base64");
@@ -194,7 +218,7 @@ function accessToken(userId, stale) {
     if (!a) throw notConnected(true);
     if (a.accessToken && a.accessToken !== stale && Number(a.expiresAt) - REFRESH_SKEW_MS > Date.now()) return a.accessToken;
     let t;
-    try { t = await tokenRequest(authUrl("token"), { grant_type: "refresh_token", refresh_token: a.refreshToken }); }
+    try { t = await tokenRequest(authUrl("token"), { grant_type: "refresh_token", refresh_token: a.refreshToken }, userId, "auth:renew"); }
     catch (e) {
       if (e.oauthError === "invalid_grant") { await markDead(userId, a.refreshToken, "refused"); throw notConnected(true); }
       if (e.oauthError === "invalid_client") {
@@ -228,6 +252,10 @@ function prunePending(now) {
    pair and state. withoutInventory: ask without the inventory-write scope
    (another tool manages this seller's listings). */
 async function startUrl(userId, opts) {
+  if (desktop.on()) {
+    throw Object.assign(new Error("Desktop Grimoire connects to Mana Pool with your access token: paste it in " +
+      "Settings → Integrations."), { status: 501 });
+  }
   if (!featureOn()) throw Object.assign(new Error("Mana Pool is turned off on this server."), { status: 501 });
   await load();
   if (!appReady()) {
@@ -280,7 +308,8 @@ async function finish(userId, query) {
   if (!code) return back("error");
   let t;
   try {
-    t = await tokenRequest(authUrl("token"), { grant_type: "authorization_code", code, redirect_uri: redirectUri(), code_verifier: entry.verifier });
+    t = await tokenRequest(authUrl("token"), { grant_type: "authorization_code", code, redirect_uri: redirectUri(), code_verifier: entry.verifier },
+      userId, "auth:connect");
   } catch (e) {
     log("Mana Pool connect of " + userId + " failed at the token step: " + e.message);
     return back("error");
@@ -298,22 +327,26 @@ async function finish(userId, query) {
   return back("connected", rec.scopes.includes(inventoryWriteScope()) ? "" : "&inv=other");
 }
 
-/* Disconnect: revoke at Mana Pool, then forget the tokens either way.
-   { ok, revoked, error } - a failed revoke still disconnects here. */
+/* Disconnect and erase (#515): revoke at Mana Pool, then delete every
+   stored token either way: the sign-in's access + refresh tokens, a pasted
+   email + token (desktop mode, or the old grace-week one) and the "ended"
+   marker. { ok, revoked, error, pasted } - a failed revoke still erases
+   here; pasted: a pasted token was erased, which only Mana Pool can cancel. */
 async function disconnect(userId) {
   const prefs = await store.readPrefs(userId);
   const a = prefs.manapoolAuth;
   let revoked = false, error = "";
   if (a && !a.dead && a.refreshToken) {
     try {
-      await tokenRequest(authUrl("revoke"), { token: a.refreshToken, token_type_hint: "refresh_token" });
+      await tokenRequest(authUrl("revoke"), { token: a.refreshToken, token_type_hint: "refresh_token" }, userId, "auth:revoke");
       revoked = true;
     } catch (e) { error = e.message; log("Mana Pool revoke for " + userId + " failed: " + e.message); }
   }
+  const pasted = hasLegacy(prefs);
   await store.updatePrefs(userId, p => { delete p.manapoolAuth; delete p.manapool; });
   inflight.delete(String(userId));
-  log("Mana Pool disconnected for " + userId + (revoked ? " (revoked)" : ""));
-  return { ok: true, revoked, error };
+  log("Mana Pool disconnected and its tokens erased for " + userId + (revoked ? " (revoked)" : ""));
+  return { ok: true, revoked, error, pasted };
 }
 
 /* ------------------------------ status ------------------------------ */
@@ -330,13 +363,15 @@ function status(prefs) {
     dead: !!(a && a.dead), deadReason: a && a.dead ? a.dead.reason || "refused" : null,
     legacy, legacyEmail: legacy ? prefs.manapool.email : "",
     cutoffAt: legacy ? cutoffAt() : null,
+    // #519: desktop mode connects by pasted email + token (Settings shows that form).
+    paste: desktop.on(),
     // Kept for the pages that only ask "is there a working connection?"
     hasToken: !!live || legacy
   };
 }
 /* The desk banner (/api/auth/me): null, or what to say. */
 function banner(prefs) {
-  if (!featureOn()) return null;
+  if (!featureOn() || desktop.on()) return null;
   const s = status(prefs);
   if (s.connected) return null;
   if (s.legacy && s.appReady) return { kind: "grace", cutoffAt: s.cutoffAt };
@@ -364,7 +399,7 @@ function appStatus() {
 /* After the grace week: delete every old pasted token (once; nothing can
    make a new one). The account is told why on its next page load. */
 async function sweepLegacy(listUsers) {
-  if (!legacyCutOff() || app.legacySweptAt) return { swept: 0, skipped: true };
+  if (desktop.on() || !legacyCutOff() || app.legacySweptAt) return { swept: 0, skipped: true };
   let swept = 0;
   for (const u of await listUsers()) {
     const prefs = await store.readPrefs(u.id).catch(() => null);
@@ -384,7 +419,7 @@ async function sweepLegacy(listUsers) {
 
 module.exports = {
   init, load, credsFor, credsFromPrefs, connected, usable, canWriteInventory, accessToken,
-  startUrl, finish, disconnect, status, banner, saveApp, appStatus, sweepLegacy, cutoffAt, legacyCutOff,
+  startUrl, finish, disconnect, status, banner, saveApp, appStatus, sweepLegacy, cutoffAt, legacyCutOff, pastedRecord,
   CALLBACK_PATH, RECONNECT, DEFAULT_SCOPES, GRACE_MS,
   _pending: pending
 };

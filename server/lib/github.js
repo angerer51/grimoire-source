@@ -23,6 +23,7 @@
    timeout, same idiom as mailer.js / integrations.js (zero dependencies). */
 
 const { fetchRetry } = require("./fetchRetry");
+const desktop = require("./desktop");
 
 const DEFAULT_API = "https://api.github.com";
 const TIMEOUT_MS = 20000;
@@ -58,13 +59,15 @@ function init(cfg) {
 }
 
 const validRepo = repo => REPO_RE.test(String(repo || "")) && !/\.\.|\/\.git$/i.test(String(repo));
-const configured = cfg => !!(cfg && cfg.token && validRepo(cfg.repo));
+// #519: desktop Grimoire files no tickets anywhere, so GitHub is never "connected" there.
+const configured = cfg => !desktop.on() && !!(cfg && cfg.token && validRepo(cfg.repo));
 
 /* One GitHub REST call. A GitHub error is surfaced as status 502 carrying
    GitHub's own message and `upstream` (its HTTP status) - never as our own
    401/403, which the browser's api() wrapper would read as "your Grimoire
    session expired". The token never appears in an error message. */
 async function request(cfg, method, pathname, body) {
+  if (desktop.on()) throw Object.assign(new Error("Desktop Grimoire doesn't connect to GitHub."), { status: 501 });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {

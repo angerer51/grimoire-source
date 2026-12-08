@@ -12,7 +12,7 @@ function forViewer(full, signedIn) {
   return {
     app: full.app, version: full.version,
     registration: full.registration, firstRun: full.firstRun,
-    manapool: full.manapool, shipping: full.shipping,
+    manapool: full.manapool, shipping: full.shipping, desktop: full.desktop, recoverHere: full.recoverHere,
     restart: full.restart ? { at: full.restart.at } : null
   };
 }

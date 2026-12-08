@@ -1166,8 +1166,40 @@ async function checkSecondFactor(userId, code) {
 }
 const hasTwoFactor = u => !!(u && u.totp && u.totp.secret);
 
+/* ---------- Desktop recovery code (#519) ----------
+   Desktop Grimoire sends no email, so an administrator who forgets the
+   password gets back in on the PC itself with a recovery code: shown once
+   (when the first account is made, or from Settings), kept here only as a
+   SHA-256 hash (desktopRecovery). 100 random bits, so a guess is hopeless
+   even before the throttle. The routes are in index.js (desktop only). */
+const hashDesktopCode = c => crypto.createHash("sha256").update("grimoire-desktop-recovery:" + normCode(c)).digest("hex");
+function newDesktopCode() {
+  const raw = totp.base32Encode(crypto.randomBytes(13)).slice(0, 20).toLowerCase();
+  return raw.match(/.{5}/g).join("-");
+}
+/* A fresh code for this account, replacing any earlier one. Returns the code. */
+async function newDesktopRecovery(userId) {
+  const code = newDesktopCode();
+  await mutateUser(userId, u => { u.desktopRecovery = { hash: hashDesktopCode(code), at: new Date().toISOString() }; });
+  return code;
+}
+const hasDesktopRecovery = u => !!(u && u.desktopRecovery && u.desktopRecovery.hash);
+/* The enabled administrator whose code this is, or null. Every account is
+   compared, in constant time, so the answer's timing says nothing. */
+async function findByDesktopRecovery(code) {
+  const h = Buffer.from(hashDesktopCode(code));
+  let hit = null;
+  for (const u of (await store.readUsers()).users) {
+    const mine = hasDesktopRecovery(u) ? Buffer.from(String(u.desktopRecovery.hash)) : Buffer.alloc(h.length);
+    const same = mine.length === h.length && crypto.timingSafeEqual(mine, h);
+    if (same && hasDesktopRecovery(u) && !hit) hit = u;
+  }
+  return hit && hit.role === "admin" && !hit.disabled && normCode(code).length === 20 ? hit : null;
+}
+
 module.exports = {
   totpBegin, totpConfirm, totpDisable, totpNewRecovery, checkSecondFactor, hasTwoFactor,
+  newDesktopRecovery, hasDesktopRecovery, findByDesktopRecovery,
   COOKIE, hashPassword, verifyPassword, passwordProblem, usernameProblem, emailProblem, registrationProblems, signupRedeemsInvite, inviteRefusal, publicUser,
   findUser, findUserById, findUserByEmail, findUsersByEmail, listUsers, createUser, setPassword, setEmail,
   accountActionProblem, maskEmail, emailShownTo, logName,

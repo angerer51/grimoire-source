@@ -236,6 +236,9 @@
     initGuideMenu();
     // Read before UI.pageTabs rewrites the address to #tab=<id>.
     const anchor = safeHash();
+    // Desktop Grimoire (#519) has no support tickets: they go to the hosted
+    // site's owner. A hidden tab button's tab never opens (UI.pageTabs).
+    $("tabSupport").hidden = G.desktop;
     // The tab is remembered (UI.pageTabs). #guide, #glossary, #support and
     // #changelog name a tab; #tab=<id> is the address it keeps.
     tabs = UI.pageTabs({ tabs: Object.keys(TABS).map(k => ({ id: k, button: "tab" + TABS[k], panes: ["pane" + TABS[k]] })), def: "guide" });
@@ -283,6 +286,7 @@
     // #139: help.html?ticket=<id>#support (a notification) opens that
     // ticket's thread. /api/tickets lists only the reporter's own tickets,
     // so anyone else's id simply isn't found.
+    if (G.desktop) return;
     const deepTicket = new URLSearchParams(location.search).get("ticket");
     await loadTickets();
     if (deepTicket) {
