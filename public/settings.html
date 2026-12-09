@@ -293,6 +293,35 @@
         </div>
       </section>
 
+      <!-- ===================== Move to desktop (#522) ===================== -->
+      <section id="moveOut" data-hosted-only>
+        <div class="sec-head"><h2>Move to desktop Grimoire</h2></div>
+        <div class="hint" style="margin-top:0">Downloads one file with everything in your account, to bring into Grimoire on your own computer.
+          <a href="/help.html#move-to-desktop">More in Help</a></div>
+        <div id="moveOutWhat" class="hint"></div>
+        <div class="form-row" style="margin-top:10px" id="moveOutRow">
+          <button id="moveOutGo" class="primary"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#download></use></svg> Download everything…</button>
+        </div>
+        <div id="moveOutStatus" class="status"></div>
+      </section>
+
+      <section id="moveIn" data-desktop-only hidden>
+        <div class="sec-head"><h2>Move in from the hosted site</h2></div>
+        <div class="hint" style="margin-top:0">Brings in the file you downloaded from the hosted site (Settings → Data → Move to desktop Grimoire there).
+          <a href="/help.html#move-to-desktop">More in Help</a></div>
+        <div id="moveInBlocked"></div>
+        <div class="form-row" style="margin-top:10px" id="moveInRow">
+          <input type="file" id="moveInFile" accept=".grimoire" hidden>
+          <button id="moveInPick" class="primary"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#upload></use></svg> Choose the file…</button>
+        </div>
+        <div id="moveInReport"></div>
+        <div class="modal-actions" id="moveInActions" style="margin-top:10px" hidden>
+          <span class="spacer"></span>
+          <button id="moveInGo" class="gold">Move in</button>
+        </div>
+        <div id="moveInStatus" class="status"></div>
+      </section>
+
 
       <section data-full-only>
         <div class="sec-head"><h2>Card database</h2></div>

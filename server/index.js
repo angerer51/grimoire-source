@@ -59,6 +59,7 @@ const supervisor = require("./lib/supervisor");
 const resetMailLib = require("./lib/resetMail");
 const desktop = require("./lib/desktop");
 const feed = require("./lib/feed");
+const move = require("./lib/move");
 
 const ROOT = path.resolve(__dirname, "..");
 const PUBLIC = path.join(ROOT, "public");
@@ -68,7 +69,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.08-02";
+const VERSION = "2026.12.09-01";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -1197,6 +1198,100 @@ route("POST", "/api/admin/users/:id/password", async ({ req, res, params, user }
   const ended = await auth.destroyAllSessions(target.id);
   log("password for " + target.username + " set by " + user.role + " " + user.username + " (" + ended + " session(s) ended)");
   httpu.sendJson(res, 200, { ok: true, signedOutSessions: ended });
+}, { admin: true, desktop: true });
+
+/* ============================== Move to desktop (#522) ==============================
+   server/lib/move.js. The hosted site's download (a personal account, or an
+   organization's owner for the whole organization), and an empty desktop
+   copy's import. Nothing flows back: the person carries the file. */
+const MOVE_MAX_BYTES = 4 * 1024 * 1024 * 1024;
+
+route("POST", "/api/move/export", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 4096);
+  const problem = move.exportProblem(user);
+  if (problem) { httpu.sendError(res, problem.status, problem.message); return; }
+  // Everything the account holds, customers' details and buyers' addresses
+  // included: the password again, like 2FA, so a stolen session can't take it.
+  if (!(await requirePassword(req, user, body.password, res))) return;
+  const tmp = store.p("tmp", "move-export-" + httpu.randomId(9) + ".tmp");
+  let out;
+  try { out = await move.writeExport(user, tmp, { version: VERSION }); }
+  catch (e) { log("move export for " + user.username + " failed: " + e.message); throw e; }
+  const size = (await fsp.stat(tmp)).size;
+  const name = "grimoire-move-" + (user.username.replace(/[^a-z0-9_-]/gi, "") || "account") + "-" +
+    new Date().toISOString().slice(0, 10) + move.EXT;
+  res.writeHead(200, Object.assign({}, httpu.SECURITY_HEADERS, {
+    "Content-Type": "application/octet-stream",
+    "Content-Length": size,
+    "Content-Disposition": 'attachment; filename="' + name + '"',
+    "Cache-Control": "no-store",
+    "X-Move-Counts": JSON.stringify(out.counts)
+  }));
+  require("stream").pipeline(fs.createReadStream(tmp), res, () => { fsp.unlink(tmp).catch(() => {}); });
+  log("move export: " + user.username + " downloaded " + (out.scope === "organization" ? "organization " + out.org : "their account") +
+    " (" + out.counts.accounts + " account(s), " + out.counts.stores + " store(s), " + out.counts.stacks + " stack(s), " +
+    out.entries + " file(s), " + size + " bytes)");
+});
+
+/* The upload, as it arrives, into a file under tmp/. Refuses past `cap`. */
+function receiveFile(req, dest, cap) {
+  return new Promise((resolve, reject) => {
+    let size = 0, done = false;
+    const out = fs.createWriteStream(dest);
+    const fail = e => { if (done) return; done = true; out.destroy(); req.resume(); reject(e); };
+    req.on("data", c => {
+      size += c.length;
+      if (size > cap) fail(Object.assign(new Error("That file is too big to be a Grimoire move file."), { status: 413 }));
+    });
+    req.on("error", fail);
+    out.on("error", fail);
+    out.on("finish", () => { if (!done) { done = true; resolve(size); } });
+    req.pipe(out);
+  });
+}
+
+// Can this copy take a file at all? Asked before the file is picked.
+route("GET", "/api/move/import", async ({ res, user }) => {
+  // inUse: the copy has taken a file already, or has more accounts or a
+  // store; the page then leaves the move out altogether rather than warn
+  // on every visit.
+  httpu.sendJson(res, 200, { problem: await move.importProblem(user), inUse: !!(await move.inUse(user)) });
+}, { admin: true, desktop: true });
+
+/* ?check=1 reads the file and says what's in it, changing nothing; without,
+   it moves it in, all or nothing. The administrator's own account becomes
+   the file's owner account (its name; this copy's password), signed in
+   afresh. */
+route("POST", "/api/move/import", async ({ req, res, url, user }) => {
+  const check = url.searchParams.get("check") === "1";
+  const file = store.p("tmp", "move-import-" + httpu.randomId(9) + ".tmp");
+  let stage = null;
+  try {
+    await receiveFile(req, file, MOVE_MAX_BYTES);
+    const problem = await move.importProblem(user);
+    if (check) {
+      const read = await move.readMove(file, null);
+      httpu.sendJson(res, 200, { summary: move.summary(read), problem });
+      return;
+    }
+    if (problem) { httpu.sendError(res, 409, problem); return; }
+    stage = await move.stageDirFor();
+    const read = await move.readMove(file, stage);
+    const out = await move.commit(read, stage, user);
+    if (out.owner.id !== user.id) await auth.destroyAllSessions(user.id);
+    const { sid, days } = await auth.createSession(out.owner.id, CFG, req);
+    log("move import: " + (read.header.scope === "organization" ? "organization " + (read.header.org && read.header.org.name) : "account") +
+      " moved in by " + user.username + ", now " + out.owner.username + " (" + read.counts.accounts + " account(s), " +
+      read.counts.stores + " store(s), " + read.counts.stacks + " stack(s))");
+    httpu.sendJson(res, 200, { ok: true, username: out.owner.username, needPassword: out.needPassword, summary: move.summary(read) },
+      { "Set-Cookie": auth.sessionCookie(sid, CFG, days, req) });
+  } catch (e) {
+    if (e.status && e.status < 500) log("move import refused: " + e.message);
+    throw e;
+  } finally {
+    await fsp.unlink(file).catch(() => {});
+    if (stage) await fsp.rm(stage, { recursive: true, force: true }).catch(() => {});
+  }
 }, { admin: true, desktop: true });
 
 route("POST", "/api/auth/signout-everywhere", async ({ req, res, user }) => {

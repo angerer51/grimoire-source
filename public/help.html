@@ -575,6 +575,12 @@
         <li id="revisions"><b>Revisions</b> (Settings): the server keeps 30 earlier versions at least 5 minutes apart, plus the version before each of the last 10 big changes (Erase, Replace import, Restore, or a save that removed most stacks), marked "kept before a big change". Undo covers only this session; revisions also cover older imports and other devices. Restoring keeps the version it replaces, so you can undo it. In a store, only managers and owners can restore.</li>
         <li><b>Audit Log</b> (own page): every change, who made it, searchable and exportable. It shows who did what in a <a href="#organizations">store</a>.</li>
         <li id="import-v07"><b>Import a v0.07 save file</b> (Settings): brings in the old app's file, usually <code>grimoire-collection.json</code> or <code>mtg-inventory.json</code>. Cards and bins come over; anything added since v0.07 arrives unset.</li>
+        <li id="move-to-desktop"><b>Move to desktop Grimoire</b> (Settings → Data): moves your account from the website to Grimoire on your own computer, in two steps.
+          <ol>
+            <li><b>On the website</b>: press <b>Download everything</b> and enter your password. You get one file (its name ends in <code>.grimoire</code>) with your cards, bins, receipts, pick history, customers, Mana Pool orders, decks, trades, settings and activity log. If you own a store with other people in it, the file holds the whole organization: every store and every member's account. A store's managers and staff can't download it; the owner does. Keep the file safe: it holds your customers' details and buyers' addresses.</li>
+            <li><b>On your computer</b>: set up Grimoire and create your account, press <b>Skip</b> on the welcome tour, then, before adding anything, go to <b>Settings → Data → Move in from the hosted site</b> and choose the file. Grimoire shows what's in it first; press <b>Move in</b>. Your account takes the website's name, with the password you chose on the computer. It only works on a fresh copy with nothing in it yet, and it moves everything or nothing.</li>
+          </ol>
+          Never in the file: passwords, two-factor sign-in, the kiosk PIN, and the Mana Pool and shipping connections. Afterwards, connect Mana Pool again (Settings → Integrations), set the kiosk PIN again, and give each member a password under <b>Admin → Accounts</b> (<b>Set a new password</b>). Members keep their place in the store. The website's earlier versions (Revisions) stay behind, and the computer gets card data and price history from the daily data feed. Anything you change on the website after downloading isn't in the file, so download it last.</li>
       </ul>
       <p class="doc-backtop"><a href="#top">↑ Back to top</a></p>
     </section>
@@ -907,6 +913,13 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.09-01</span><span class="ce-date">Dec 9, 2026</span></div>
+      <ul>
+        <li>New: <b>Settings → Data → Move to desktop Grimoire</b> downloads one file with everything in your account (for a store's owner, the whole store and everyone in it), without any passwords or logins.</li>
+        <li>New: on Grimoire on your own computer, <b>Settings → Data → Move in from the hosted site</b> brings that file into a fresh copy, all or nothing, after showing what's in it.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.08-02</span><span class="ce-date">Dec 8, 2026</span></div>
       <ul>

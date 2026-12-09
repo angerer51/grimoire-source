@@ -78,8 +78,9 @@ function init(cfg) {
    Pool sign-in. index.js answers them 404 in desktop mode, as if they didn't
    exist. Mana Pool's Disconnect stays: it also forgets a pasted token.
    MTGJSON's identifier map and backfill too (#520: the data feed carries the
-   price history, and MTGJSON is off the allowlist). */
-const HOSTED_ONLY = /^\/api\/(tickets|admin\/(tickets|email|github|manapool-app|mtgjson)|manapool\/oauth\/(start|callback))(\/|$)/;
+   price history, and MTGJSON is off the allowlist). The move file's
+   download too (#522): it moves an account off the hosted site. */
+const HOSTED_ONLY = /^\/api\/(tickets|admin\/(tickets|email|github|manapool-app|mtgjson)|manapool\/oauth\/(start|callback)|move\/export)(\/|$)/;
 const hostedOnly = pathname => HOSTED_ONLY.test(String(pathname || ""));
 
 /* ------------------------------ outbound allowlist ------------------------------ */

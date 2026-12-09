@@ -49,11 +49,11 @@ test("hosted-only routes: tickets, email, GitHub and Mana Pool's sign-in; Discon
   for (const p of ["/api/tickets", "/api/tickets/abc/reply", "/api/admin/tickets", "/api/admin/tickets/1/github",
     "/api/admin/email", "/api/admin/email/test", "/api/admin/github", "/api/admin/github/test",
     "/api/admin/manapool-app", "/api/manapool/oauth/start", "/api/manapool/oauth/callback",
-    "/api/admin/mtgjson/backfill", "/api/admin/mtgjson/status"]) {
+    "/api/admin/mtgjson/backfill", "/api/admin/mtgjson/status", "/api/move/export"]) {
     assert.equal(desktop.hostedOnly(p), true, p);
   }
   for (const p of ["/api/manapool/oauth/disconnect", "/api/manapool/status", "/api/integrations", "/api/integrations/manapool",
-    "/api/admin/users", "/api/admin/emailer", "/api/ticketsx", "/api/meta"]) {
+    "/api/admin/users", "/api/admin/emailer", "/api/ticketsx", "/api/meta", "/api/move/import"]) {
     assert.equal(desktop.hostedOnly(p), false, p);
   }
 });

@@ -1261,7 +1261,7 @@ module.exports = {
   readInviteRequests, updateInviteRequests,
   readTradeProposals, writeTradeProposals, updateTradeProposals,
   readOrgs, writeOrgs, updateOrgs, readStoreList, writeStoreList, updateStoreList, moveCollectionToStore,
-  userDir, ownerDir, canonicalOwner, collLock, collectionFile, ensureUserDir, ownerMismatch, wrongOwnerError, sentStateStats,
+  userDir, ownerDir, canonicalOwner, collLock, collectionFile, ensureUserDir, ownerMismatch, wrongOwnerError, sentStateStats, forgetOwner,
   readCollection, collectionStamp, writeCollection, updateCollection, readCollectionLocked, listRevisions, readRevision, dropsMostStacks,
   readPrefs, writePrefs, updatePrefs, sealSecret, openSecret, hmac,
   readEmailConfig, writeEmailConfig,

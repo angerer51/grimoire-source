@@ -139,6 +139,146 @@
     loadRevisions();
   }
 
+  /* ============================== Move to desktop (#522) ============================== */
+  /* The hosted site's download, and an empty desktop copy's import
+     (server/lib/move.js). Raw fetch rather than G.api: the file goes both
+     ways as bytes, not JSON. */
+  const plural = (n, one, many) => Number(n || 0).toLocaleString() + " " + (n === 1 ? one : (many || one + "s"));
+  const callout = (kind, icon, html) => '<div class="callout' + (kind ? " " + kind : "") + '" style="margin-top:12px"><span class="cico">' +
+    '<svg class=ic aria-hidden=true><use href=/icons/sprite.svg#' + icon + '></use></svg></span><div class="cbody">' + html + "</div></div>";
+  async function errorOf(res) {
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* not JSON */ }
+    if (res.status === 401) location.href = "/login.html?next=" + encodeURIComponent(location.pathname + location.hash);
+    return new Error((data && data.error) || ("HTTP " + res.status));
+  }
+
+  function wireMoveOut() {
+    if (G.desktop) return;
+    const me = G.me || {};
+    const member = !!me.orgId && me.orgRole !== "owner";
+    $("moveOutWhat").textContent = member
+      ? "Your store's owner moves the store, with every account in it, yours too."
+      : (me.orgId
+        ? "As the owner you move the whole organization: every store with its cards, bins, receipts, pick history, customers, Mana Pool orders and settings, and every member's account."
+        : "Your cards, bins, receipts, pick history, customers, Mana Pool orders, decks, trades and settings.") +
+        " Passwords and the Mana Pool and shipping connections stay behind: you set those up again on the desktop.";
+    $("moveOutRow").hidden = member;
+    $("moveOutGo").onclick = async () => {
+      const password = await UI.promptDialog("Your password", { title: "Download everything", password: true, okLabel: "Download" });
+      if (password == null) return;
+      $("moveOutGo").disabled = true;
+      UI.setStatus("moveOutStatus", "Putting the file together…", "work");
+      try {
+        const res = await fetch("/api/move/export", {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ password })
+        });
+        if (!res.ok) throw await errorOf(res);
+        const blob = await res.blob();
+        const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || "grimoire-move.grimoire";
+        let c = {};
+        try { c = JSON.parse(res.headers.get("X-Move-Counts") || "{}"); } catch (e) { /* just no numbers */ }
+        G.downloadBlob(blob, name);
+        UI.setStatus("moveOutStatus", "Downloaded " + name + ": " + plural(c.stacks, "stack") + " in " + plural(c.locations, "bin") +
+          (c.stores ? ", " + plural(c.stores, "store") : "") + ", " + plural(c.accounts, "account") +
+          ". Keep it safe: it holds your customers' details and buyers' addresses.", "ok");
+      } catch (e) {
+        UI.setStatus("moveOutStatus", e.message, "err");
+      }
+      $("moveOutGo").disabled = false;
+    };
+  }
+
+  async function sendMoveFile(file, check) {
+    const res = await fetch("/api/move/import" + (check ? "?check=1" : ""), {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/octet-stream", Accept: "application/json" }, body: file
+    });
+    if (!res.ok) throw await errorOf(res);
+    return res.json();
+  }
+
+  function moveSummaryHtml(name, s) {
+    const c = s.counts || {};
+    const roles = { owner: "owner", manager: "manager", staff: "staff" };
+    const who = (s.accounts || []).map(a => G.esc(a.username) + (a.orgRole ? " (" + roles[a.orgRole] + ")" : "") + (a.disabled ? " (turned off)" : ""));
+    return "<h3>" + G.esc(name) + "</h3>" +
+      (s.org ? "<b>" + G.esc(s.org) + "</b>, " : "") + "downloaded by <b>" + G.esc(s.owner) + "</b>" +
+      (s.exportedAt ? " on " + G.esc(new Date(s.exportedAt).toLocaleString()) : "") + "<br>" +
+      "<b>" + plural(c.stacks, "stack") + "</b> (" + plural(c.cards, "card") + ") in " + plural(c.locations, "bin") +
+      " · " + plural(c.receipts, "receipt") + " · " + plural(c.customers, "customer") + " · " + plural(c.orders, "Mana Pool order") +
+      " · " + plural(c.pickLists, "pick ticket") + "<br>" +
+      (s.stores && s.stores.length ? plural(s.stores.length, "store") + ": " + s.stores.map(x => G.esc(x.name) + (x.archived ? " (archived)" : "")).join(", ") + "<br>" : "") +
+      plural(who.length, "account") + ": " + who.join(", ");
+  }
+
+  async function wireMoveIn() {
+    if (!G.desktop) return;
+    if (!G.isAdmin) { $("moveIn").hidden = true; return; }
+    let file = null, summary = null;
+    const blocked = msg => {
+      $("moveInBlocked").innerHTML = msg ? callout("warn", "triangle-alert", G.esc(msg)) : "";
+      $("moveInRow").hidden = !!msg;
+      if (msg) $("moveInActions").hidden = true;
+    };
+    try {
+      const r = await G.api("/api/move/import");
+      // A copy already in use (more accounts, or a store) has nothing to move into.
+      if (r.inUse) { $("moveIn").hidden = true; return; }
+      blocked(r.problem);
+    } catch (e) { /* the upload says it again */ }
+    // Cleared before picking, not after: the File must stay readable until it is sent.
+    $("moveInPick").onclick = () => { $("moveInFile").value = ""; $("moveInFile").click(); };
+    $("moveInFile").onchange = async () => {
+      file = $("moveInFile").files[0] || null;
+      $("moveInReport").innerHTML = "";
+      $("moveInActions").hidden = true;
+      if (!file) return;
+      $("moveInPick").disabled = true;
+      UI.setStatus("moveInStatus", "Reading " + file.name + "…", "work");
+      try {
+        const r = await sendMoveFile(file, true);
+        summary = r.summary;
+        $("moveInReport").innerHTML = callout("", "file-text", moveSummaryHtml(file.name, summary));
+        UI.setStatus("moveInStatus", "", "");
+        blocked(r.problem);
+        $("moveInActions").hidden = !!r.problem;
+      } catch (e) {
+        file = null;
+        UI.setStatus("moveInStatus", e.message, "err");
+      }
+      $("moveInPick").disabled = false;
+    };
+    $("moveInGo").onclick = async () => {
+      if (!file || !summary) return;
+      const others = (summary.accounts || []).filter(a => a.username !== summary.owner && !a.disabled).length;
+      const ok = await UI.confirmDialog("Move everything in " + file.name + " into this copy of Grimoire?\n\n" +
+        "Your account here becomes " + summary.owner + ": you sign in with that name and the password you use on this computer." +
+        (others ? "\n\n" + plural(others, "other account") + " come in with no password: set one for each under Admin → Accounts." : ""),
+        { title: "Move in?", okLabel: "Move in" });
+      if (!ok) return;
+      $("moveInGo").disabled = $("moveInPick").disabled = true;
+      UI.setStatus("moveInStatus", "Moving in… this can take a minute for a big store.", "work");
+      try {
+        const r = await sendMoveFile(file, false);
+        $("moveInActions").hidden = true;
+        $("moveInRow").hidden = true;
+        $("moveInReport").innerHTML = callout("ok", "circle-check", "<h3>Moved in</h3>" +
+          "You're signed in as <b>" + G.esc(r.username) + "</b>, with the password you use on this computer." +
+          (r.needPassword && r.needPassword.length ? "<br>Set a password for each of these under Admin → Accounts, then tell them: " +
+            r.needPassword.map(G.esc).join(", ") + "." : "") +
+          "<br>Connect Mana Pool again under Settings → Integrations." +
+          '<div style="margin-top:10px"><button class="gold" id="moveInOpen">Open the Dashboard</button></div>');
+        UI.setStatus("moveInStatus", "", "");
+        $("moveInOpen").onclick = () => { location.href = "/"; };
+      } catch (e) {
+        UI.setStatus("moveInStatus", e.message, "err");
+        $("moveInGo").disabled = $("moveInPick").disabled = false;
+      }
+    };
+  }
+
   /* ============================== Revisions ============================== */
   /* #185: both name the inventory this page loaded (G.loadedOwner), so a
      tab left on one store neither lists nor restores another store's
@@ -1106,6 +1246,8 @@
     wireNotifGroups();
     wireTwoFactor();
     wireRecoveryCode();
+    wireMoveOut();
+    wireMoveIn();
     $("pwSave").onclick = changePassword;
     $("signOutAll").onclick = async () => {
       const ok = await UI.confirmDialog("Sign out of every device, including this one?", { title: "Sign out everywhere?" });
