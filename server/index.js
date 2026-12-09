@@ -70,7 +70,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.09-03";
+const VERSION = "2026.12.09-04";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -571,13 +571,14 @@ async function isFirstRun() {
   return FIRST_RUN;
 }
 
+const SOURCE_URL = meta.sourceUrl(VERSION); // #516: this version's public code
 route("GET", "/api/meta", async ({ req, res }) => {
   const mem = process.memoryUsage();
   // #161: signed out, only what the sign-in page and the restart banner
   // need (server/lib/meta.js). No cookie means no session read at all.
   const signedIn = !!(await auth.userFromRequest(req, CFG));
   httpu.sendJson(res, 200, meta.forViewer({
-    app: "Grimoire", version: VERSION,
+    app: "Grimoire", version: VERSION, source: SOURCE_URL,
     registration: CFG.registration,
     firstRun: await isFirstRun(),
     manapool: integrations.manapoolEnabled(),

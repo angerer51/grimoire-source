@@ -169,9 +169,19 @@ test("#546: a backup taken during heavy writes restores cleanly", async () => {
       await new Promise(r => setImmediate(r));
     }
   })();
-  // Several backups while the writes go on.
+  // Several backups while the writes go on. Before each, wait for the writer
+  // to get two more rounds in: left to timing, a fast backup could run all
+  // three before the writer had done much (the lane once saw 3 rounds), so
+  // the overlap this test is about wasn't guaranteed.
+  const rounds = async k => {
+    const want = n + k, until = Date.now() + 10000;
+    while (n < want && Date.now() < until) await new Promise(r => setTimeout(r, 2));
+  };
   const outs = [];
-  for (let i = 0; i < 3; i++) outs.push(await backup.writeBackup({ folder, prices: true, version: "t", db }));
+  for (let i = 0; i < 3; i++) {
+    await rounds(2);
+    outs.push(await backup.writeBackup({ folder, prices: true, version: "t", db }));
+  }
   stop = true;
   await writer;
   assert.ok(n > 5, "the writer was busy during the backups (" + n + " rounds)");

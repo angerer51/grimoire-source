@@ -1198,9 +1198,18 @@ window.UI = (function () {
     // Pulled from the running server rather than hardcoded here, so the badge
     // can never again silently go stale the way a fixed "v0.08" string did
     // through months of shipped features - it just shows whatever VERSION
-    // server/index.js was started with.
+    // server/index.js was started with. #516: plus a link to that version's
+    // code in the public repo, so anyone can match the app to its source.
     if (!versionShown && m && m.version && $("verBadge")) {
-      $("verBadge").textContent = "v" + m.version;
+      const vb = $("verBadge");
+      vb.textContent = "v" + m.version;
+      if (m.source) {
+        const a = document.createElement("a");
+        a.href = m.source; a.target = "_blank"; a.rel = "noopener noreferrer";
+        a.title = "The code of this version (opens in a new tab)";
+        a.innerHTML = "Source code " + icon("external-link");
+        vb.append(" · ", a);
+      }
       versionShown = true;
     }
     if (restartState === "down") {
