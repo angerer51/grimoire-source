@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Set up · Grimoire</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='2' fill='%23151617'/><rect x='8' y='5' width='17' height='22' rx='1.5' fill='%231d1e21' stroke='%23f26b1d' stroke-width='2'/><path d='M11.6 5.8v20.4' stroke='%23f26b1d' stroke-width='1.6' opacity='.75'/><path d='M18.6 11.4l3.4 4.6-3.4 4.6-3.4-4.6z' fill='%23f26b1d'/></svg>">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<meta name="theme-color" content="#151617">
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="auth">
+
+<!-- Desktop Grimoire's first-time setup (#547): after the owner's account and
+     recovery code, before the welcome tour. Every step is skippable and saves
+     through the same routes as its home in Settings or Admin. -->
+<div class="auth-card tut-card" role="main">
+  <h1 class="sr-only">Set up Grimoire</h1>
+  <div class="tut-head">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" role="img" aria-label="Grimoire" style="width:30px;height:30px">
+        <rect x="9" y="5" width="18" height="22" rx="1" fill="#d9d7cf"/>
+        <rect x="5.5" y="4" width="19" height="24" rx="1.5" fill="#1d1e21" stroke="#f26b1d" stroke-width="1.5"/>
+        <path d="M10.2 4.9v22.2" stroke="#f26b1d" stroke-width="1.2" opacity=".75"/>
+        <path d="M17.4 11.2 20.8 16l-3.4 4.8L14 16z" fill="#f26b1d"/>
+        <path d="M17.4 22.7v1.6" stroke="#f26b1d" stroke-width="1.2" opacity=".8"/>
+      </svg>
+      Grimoire
+    </div>
+    <button type="button" id="setupSkipAll" class="ghost small">Skip setup →</button>
+  </div>
+  <div class="tut-dots" id="setupDots"></div>
+
+  <!-- 1. Moving in from the hosted site (#522), asked first: a store made here
+       would stop the move. Only on a copy that can still take a file. -->
+  <section class="tut-step flat" id="step_move" hidden>
+    <h2>Moving from grimoire-tracker.com?</h2>
+    <p class="tut-copy">If you used Grimoire on the website, you can bring everything over in one file: your cards,
+      bins, orders, customers and, for a store, everyone who works in it.</p>
+    <div class="tut-choice">
+      <button type="button" class="tut-choice-btn" id="moveYes">
+        <b>Yes, I'm moving from the website</b>
+        <span>Your file brings your store, so the next steps skip it. At the end Grimoire opens <b>Move in</b>. Get the
+          file on the website under Settings → Data → Download everything.</span>
+      </button>
+      <button type="button" class="tut-choice-btn" id="moveNo">
+        <b>No, I'm starting fresh</b>
+        <span>Set up your store here.</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- 2. Store (starting fresh only): an organization, which is what staff logins and roles need. -->
+  <section class="tut-step flat" id="step_store" hidden>
+    <h2>Your store</h2>
+    <p class="tut-copy">If other people will work in Grimoire with their own logins, give your store a name. Grimoire
+      sets it up as an organization with you as its owner, so you can invite them at the end.</p>
+    <label id="storeNameWrap">Store name
+      <input id="storeName" autocomplete="off" maxlength="80" placeholder="e.g. Main Street Games"></label>
+    <p class="tut-copy" id="storeHave" hidden></p>
+    <p class="hint">Just you? Skip this.</p>
+  </section>
+
+  <!-- 3. Card data: the one-way data feed (#520). -->
+  <section class="tut-step flat" id="step_feed" hidden>
+    <h2>Card data and prices</h2>
+    <p class="tut-copy">Once a day Grimoire downloads card data, prices, price history and Mana Pool sales counts from
+      grimoire-tracker.com. It sends nothing about you or your shop: no account, no ID, no cards, only the download
+      itself (like any website, the server sees your internet address).</p>
+    <p class="tut-copy">Off: card data comes straight from Scryfall, with no price history from other stores and no
+      <b>Selling fast</b>.</p>
+    <label class="row"><input type="checkbox" id="feedOn"> Get card data and prices from Grimoire's data feed</label>
+    <p class="hint">Change it any time under <b>Admin → System</b>. <a href="/help.html#desktop-feed" target="_blank" rel="noopener">More in Help</a></p>
+  </section>
+
+  <!-- 4. Mana Pool: the pasted email + access token (#519). -->
+  <section class="tut-step flat" id="step_manapool" hidden>
+    <h2>Mana Pool</h2>
+    <p class="tut-copy">Selling on Mana Pool? Get an access token from your Mana Pool seller account and paste it here.
+      It stays on this computer and is only ever sent to Mana Pool.</p>
+    <p class="tut-copy" id="mpHave" hidden></p>
+    <div class="fields n2">
+      <label>Mana Pool email <input id="mpEmail" type="email" autocomplete="off" placeholder="e.g. you@example.com"></label>
+      <label>Access token <input id="mpToken" type="password" autocomplete="off" placeholder="paste it here"></label>
+    </div>
+    <p class="hint">Not selling there, or no token yet? Skip this: <b>Settings → Integrations</b> has it later.
+      <a href="/help.html#selling-connect-desktop" target="_blank" rel="noopener">More in Help</a></p>
+  </section>
+
+  <!-- 5. Phones: the phones switch (#519). Turning it on restarts Grimoire. -->
+  <section class="tut-step flat" id="step_phones" hidden>
+    <h2>Phones on this Wi-Fi</h2>
+    <p class="tut-copy">Off: only this computer can open Grimoire. On: phones and tablets on the same Wi-Fi can open
+      Warehouse Mode too, for picking and putting away on the floor. Everyone still signs in.</p>
+    <label class="row"><input type="checkbox" id="phonesOn"> Let phones on this Wi-Fi connect</label>
+    <p class="tut-copy" id="phonesWhere" hidden></p>
+    <p class="hint">Switching restarts Grimoire, which takes a few seconds. If Windows asks whether to let Grimoire use
+      the network, allow it on private networks. <b>Admin → System</b> has the switch and a QR code for phones.
+      <a href="/help.html#desktop-phones" target="_blank" rel="noopener">More in Help</a></p>
+  </section>
+
+  <!-- 6. Backups: the free local backup (#546); the paid one isn't out yet (#549). -->
+  <section class="tut-step flat" id="step_backup" hidden>
+    <h2>Backups</h2>
+    <p class="tut-copy">Grimoire can copy everything in it to a folder you choose, every day, so a dead drive or a lost
+      computer doesn't take your data with it. A USB drive, or your own OneDrive, Google Drive or Dropbox folder.</p>
+    <label>Backup folder
+      <input id="bkFolder" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. E:\Grimoire backups"></label>
+    <p class="hint">Paste the folder's path from File Explorer's address bar. Skip this and Settings reminds you that
+      nothing is backed up. Coming later: an online backup, encrypted on this computer before it leaves, as a paid extra.
+      <a href="/help.html#backups" target="_blank" rel="noopener">More in Help</a></p>
+  </section>
+
+  <!-- 7. Done: what was chosen, where to change it, and staff logins. -->
+  <section class="tut-step flat" id="step_done" hidden>
+    <h2>You're set up</h2>
+    <ul class="deflist" id="doneList"></ul>
+    <p class="tut-copy" id="doneStaff"></p>
+    <p class="tut-copy" id="doneNext">Next, a two-minute tour of how Grimoire works.</p>
+  </section>
+
+  <div id="setupMsg" class="status" role="status" aria-live="polite"></div>
+
+  <div class="tut-nav">
+    <button type="button" id="setupBack" class="ghost" hidden>← Back</button>
+    <span class="spacer"></span>
+    <button type="button" id="setupSkip" class="ghost">Skip this step</button>
+    <button type="button" id="setupNext" class="primary" disabled>Save and continue →</button>
+  </div>
+</div>
+
+<script src="/js/shipCost.js"></script>
+<script src="/js/priceRuleEngine.js"></script>
+<script src="/js/core.js"></script>
+<script src="/js/glossary.js"></script>
+<script src="/js/ui.js"></script>
+<script src="/setup.page.js"></script>
+</body>
+</html>

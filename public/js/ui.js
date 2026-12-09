@@ -4532,6 +4532,13 @@ window.UI = (function () {
       return;
     }
     if ($("pageLoading")) $("pageLoading").remove();
+    // #547: desktop Grimoire's owner who left the first-time setup before
+    // finishing or skipping it (closed the window, reloaded) goes back to it.
+    // Before the tour's own check below: the setup hands off to the tour.
+    if (G.setupPending && location.pathname !== "/setup.html") {
+      location.replace("/setup.html");
+      return;
+    }
     // #331: a brand-new account that left the tour before choosing (closed the
     // tab, reloaded) goes back to it, instead of landing in the full business
     // app. Same test as the tour's own first-run check; finishing or pressing

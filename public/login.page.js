@@ -295,9 +295,10 @@ $("form").onsubmit = async e => {
       // thing that happens after creation, ?next= included (it finishes by
       // sending you to /index.html itself, not back to whatever ?next= was).
       if (made && made.recoveryCode) {
-        // Desktop Grimoire's first account (#519): its recovery code, once.
+        // Desktop Grimoire's first account (#519): its recovery code, once,
+        // then the first-time setup (#547), which hands off to the tutorial.
         $("submit").disabled = false;
-        showRecoveryCode(made.recoveryCode, () => { location.href = "/tutorial.html"; });
+        showRecoveryCode(made.recoveryCode, () => { location.href = "/setup.html"; });
         return;
       }
       location.href = "/tutorial.html";

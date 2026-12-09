@@ -578,7 +578,7 @@
         <li id="move-to-desktop"><b>Move to desktop Grimoire</b> (Settings → Data): moves your account from the website to Grimoire on your own computer, in two steps.
           <ol>
             <li><b>On the website</b>: press <b>Download everything</b> and enter your password. You get one file (its name ends in <code>.grimoire</code>) with your cards, bins, receipts, pick history, customers, Mana Pool orders, decks, trades, settings and activity log. If you own a store with other people in it, the file holds the whole organization: every store and every member's account. A store's managers and staff can't download it; the owner does. Keep the file safe: it holds your customers' details and buyers' addresses.</li>
-            <li><b>On your computer</b>: set up Grimoire and create your account, press <b>Skip</b> on the welcome tour, then, before adding anything, go to <b>Settings → Data → Move in from the hosted site</b> and choose the file. Grimoire shows what's in it first; press <b>Move in</b>. Your account takes the website's name, with the password you chose on the computer. It only works on a fresh copy with nothing in it yet, and it moves everything or nothing.</li>
+            <li><b>On your computer</b>: install Grimoire and create your account. The setup that follows asks first whether you're moving from grimoire-tracker.com: answer <b>Yes, I'm moving from the website</b>. It skips the store (the file brings it), and at the end opens <b>Settings → Data → Move in from the hosted site</b>. Choose the file. If you skipped the setup and the welcome tour made a first binder, Move in says so: clear it with <b>Erase this collection</b> (nothing is lost on a new copy) and choose the file again. Grimoire shows what's in it first; press <b>Move in</b>. Your account takes the website's name, with the password you chose on the computer. It only works on a fresh copy with nothing in it yet, and it moves everything or nothing.</li>
           </ol>
           Never in the file: passwords, two-factor sign-in, the kiosk PIN, and the Mana Pool and shipping connections. Afterwards, connect Mana Pool again (Settings → Integrations), set the kiosk PIN again, and give each member a password under <b>Admin → Accounts</b> (<b>Set a new password</b>). Members keep their place in the store. The website's earlier versions (Revisions) stay behind, and the computer gets card data and price history from the daily data feed. Anything you change on the website after downloading isn't in the file, so download it last.</li>
         <li id="backups" data-desktop-only hidden><b>Backups</b> (Settings → Backup, desktop Grimoire, the administrator only): a copy of everything in this Grimoire, in a folder you choose, so a dead drive or a lost PC doesn't take your data with it.
@@ -774,6 +774,7 @@
         <li>Windows may show a blue box, <b>Windows protected your PC</b>. Grimoire's download isn't signed with a paid certificate yet, so Windows doesn't recognise it. Click <b>More info</b>, check that it says <b>Grimoire-Setup</b>, then click <b>Run anyway</b>.</li>
         <li>Press <b>Install</b>. It installs for you only, so no administrator password is needed. Leave <b>Open Grimoire now</b> ticked and press <b>Finish</b>.</li>
         <li>Grimoire opens in its own window. Press <b>Create one</b> and make your account: the first account is the owner. Write down the <a href="#desktop-recovery">recovery code</a> it shows you.</li>
+        <li id="desktop-setup">A short setup follows, one question at a time: whether you're <a href="#move-to-desktop">moving from the website</a> (asked only on a fresh copy), your store's name (only when starting fresh, and only if other people will work in it with their own logins), <a href="#desktop-feed">card data and prices</a>, <a href="#selling-connect-desktop">Mana Pool</a>, <a href="#desktop-phones">phones on this Wi-Fi</a>, and <a href="#backups">backups</a>. Skip any step, or the whole setup: each one can be changed later in <b>Settings</b>, <b>Admin → System</b> or <b>Organization</b>, as the last screen lists. It shows only once, then the welcome tour starts, or, when you're moving, <b>Move in</b> opens.</li>
       </ol>
       <h3 id="run-connect">Connect Mana Pool and phones</h3>
       <ul class="deflist">
@@ -920,6 +921,12 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.09-03</span><span class="ce-date">Dec 9, 2026</span></div>
+      <ul>
+        <li>New: desktop Grimoire now walks a new owner through a short setup right after making the first account: whether you're moving from the website (then it opens <b>Move in</b> at the end), the store's name, card data and prices, <b>Mana Pool</b>, phones on this Wi-Fi, and backups. Every step can be skipped, the last screen says where to change each one later and how to give staff their own logins, and it shows only once.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.09-02</span><span class="ce-date">Dec 9, 2026</span></div>
       <ul>

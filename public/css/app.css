@@ -1992,6 +1992,7 @@ main.lp{max-width:none;padding:0}
 .tut-dot{width:7px;height:7px;border-radius:0;background:var(--line)}
 .tut-dot.on{background:var(--gold)}
 .tut-step h2{font-size:17px;margin-bottom:8px}
+.tut-card .deflist li{overflow-wrap:anywhere}  /* setup.html (#547): a long backup folder path wraps */
 .tut-copy{color:var(--text-dim);font-size:13px;line-height:1.6;margin-bottom:10px}
 .tut-choice{display:flex;flex-direction:column;gap:10px;margin:14px 0}
 .tut-choice-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;

@@ -118,6 +118,7 @@ window.G = (function () {
   let me = null;
   let mpBanner = null;   // #499: /api/auth/me's "Reconnect Mana Pool" banner, or null
   let desktopMode = false;   // #519: desktop Grimoire (no support tickets, Mana Pool by pasted token)
+  let setupPending = false;  // #547: desktop Grimoire's first-time setup is still waiting (administrator only)
   /* Simple mode and the chime are per person (#159). A personal account
      keeps them in state.settings, its own document, as before. An org
      member's document is the Store's, shared with every coworker, so theirs
@@ -1550,6 +1551,7 @@ window.G = (function () {
     me = meRes.user;
     mpBanner = meRes.mpBanner || null;
     desktopMode = meRes.desktop === true;
+    setupPending = desktopMode && meRes.setupPending === true;
     if (!me) { location.href = "/login.html?next=" + encodeURIComponent(location.pathname + location.search + location.hash); return; }
     seenStamp = stampBefore;
     rev = coll.rev || 0;
@@ -11918,6 +11920,7 @@ window.G = (function () {
     get me() { return me; },
     get mpBanner() { return mpBanner; },
     get desktop() { return desktopMode; },
+    get setupPending() { return setupPending; },
     get isAdmin() { return !!me && me.role === "admin"; },
     get isModerator() { return !!me && (me.role === "moderator" || me.role === "admin"); },
     get simpleMode() { return pref("simpleMode") === true; },

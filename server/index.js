@@ -70,7 +70,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.09-02";
+const VERSION = "2026.12.09-03";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -219,7 +219,7 @@ const APP_PAGES = new Set([
   "/", "/index.html", "/help.html", "/receive.html", "/receive-sealed.html", "/inventory.html", "/sealed.html", "/locations.html",
   "/putaway.html", "/cycle-count.html", "/listings.html", "/movers.html", "/stats.html", "/lists.html", "/deck-list.html", "/audit-log.html", "/settings.html",
   "/inventory/bulk-price", "/admin.html", "/social.html", "/tutorial.html", "/buy-list.html", "/org.html", "/returns.html",
-  "/accounting.html", "/trades.html", "/customers.html", "/walk-in.html", "/kiosk-setup.html", "/rf/", "/rf/index.html"
+  "/accounting.html", "/trades.html", "/customers.html", "/walk-in.html", "/kiosk-setup.html", "/setup.html", "/rf/", "/rf/index.html"
 ]);
 /* The kiosk's own screen (#433): only a kiosk session opens it, and it's the
    only page a kiosk session opens (see handle()). */
@@ -613,6 +613,8 @@ route("GET", "/api/auth/me", async ({ req, res }) => {
     desktop: desktop.on(),
     // #519: whether this account has a desktop recovery code (never the code).
     recoveryCode: desktop.on() ? auth.hasDesktopRecovery(user) : undefined,
+    // #547: the first-time setup is still waiting (desktop, the administrator only).
+    setupPending: desktop.on() && user.role === "admin" ? desktop.setupPending(await desktop.readSettings(store)) : undefined,
     cards: cards.status()
   });
 }, { open: true });
@@ -866,6 +868,8 @@ route("POST", "/api/auth/register", async ({ req, res }) => {
   }
   // Desktop Grimoire (#519): the owner's recovery code, shown this once.
   const recoveryCode = first && desktop.on() ? await auth.newDesktopRecovery(user.id) : undefined;
+  // #547: and the first-time setup, which the owner goes through next.
+  if (first && desktop.on()) await desktop.beginSetup(store).catch(e => log("first-time setup: couldn't start it: " + e.message));
   const { sid, days } = await auth.createSession(user.id, CFG, req);
   httpu.sendJson(res, 200, { user: publicUser, first, recoveryCode },
     { "Set-Cookie": auth.sessionCookie(sid, CFG, days, req) });
@@ -1187,6 +1191,18 @@ route("POST", "/api/desktop/recovery-code", async ({ req, res, user }) => {
   const recoveryCode = await auth.newDesktopRecovery(user.id);
   log("desktop recovery: new code made by " + user.username);
   httpu.sendJson(res, 200, { recoveryCode });
+}, { admin: true, desktop: true });
+
+/* First-time setup (#547): finished, or skipped, by the administrator. From
+   then on no browser and no other administrator is sent to it again. The
+   steps themselves save through their own routes (the feed and phones
+   switches, Mana Pool, backups, the organization), so this only ends it. */
+route("POST", "/api/desktop/setup", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 1024);
+  const was = desktop.setupPending(await desktop.readSettings(store));
+  await desktop.endSetup(store, user.username, body.skipped === true);
+  if (was) log("first-time setup " + (body.skipped === true ? "skipped" : "finished") + " by " + user.username);
+  httpu.sendJson(res, 200, { ok: true, setupPending: false });
 }, { admin: true, desktop: true });
 
 /* An administrator sets a new password for another account (desktop only:

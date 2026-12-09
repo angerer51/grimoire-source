@@ -165,7 +165,8 @@ async function readSettings(store) {
   return {
     lan: !!(s && s.lan),
     feed: !(s && s.feed === false),          // the data feed (#520): on unless switched off
-    changedAt: (s && s.changedAt) || null, changedBy: (s && s.changedBy) || null
+    changedAt: (s && s.changedAt) || null, changedBy: (s && s.changedBy) || null,
+    setup: (s && s.setup && typeof s.setup === "object") ? s.setup : null   // first-time setup (#547), below
   };
 }
 async function writeSettings(store, patch) {
@@ -174,6 +175,28 @@ async function writeSettings(store, patch) {
   await store.writeJson(store.p(SETTINGS_FILE), next);
   return next;
 }
+/* First-time setup (#547): the owner's guided setup after the first account.
+   Pending from the moment the first account is made (the register route)
+   until the owner finishes it or skips it, for every browser and every
+   administrator, since it lives here in the data dir. A copy set up before
+   it existed has no setup entry at all, so it never sees it; nor does the
+   hosted site, which never writes this file. Written without touching
+   changedAt/changedBy, which say who last moved the switches. */
+const setupPending = settings => !!(settings && settings.setup && settings.setup.pending);
+async function writeSetup(store, setup) {
+  const cur = await readSettings(store);
+  cur.setup = setup;
+  await store.writeJson(store.p(SETTINGS_FILE), cur);
+  return cur;
+}
+const beginSetup = store => writeSetup(store, { pending: true, since: new Date().toISOString() });
+/* Finished (skipped: true when the owner skipped the rest of it). Idempotent. */
+async function endSetup(store, by, skipped) {
+  const cur = await readSettings(store);
+  if (!setupPending(cur)) return cur;
+  return writeSetup(store, { pending: false, doneAt: new Date().toISOString(), by: by || null, skipped: !!skipped });
+}
+
 /* The phones switch decides where it listens: this PC only, or every address. */
 const listenHost = settings => (settings && settings.lan ? "0.0.0.0" : "127.0.0.1");
 
@@ -194,6 +217,6 @@ function lanAddresses(ifaces) {
 
 module.exports = {
   init, on, isDesktopConfig, defaults, hostedOnly, allowedHosts, guardFetch, hostOf, setFeedEnabled,
-  readSettings, writeSettings, listenHost, lanAddresses, isLocalRequest,
+  readSettings, writeSettings, setupPending, beginSetup, endSetup, listenHost, lanAddresses, isLocalRequest,
   SCRYFALL_HOSTS, FEED_URL, SETTINGS_FILE
 };
