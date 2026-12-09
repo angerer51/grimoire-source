@@ -26,6 +26,7 @@
     <button id="tabShipping" class="seg" data-full-only><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#package></use></svg> Shipping</button>
     <button id="tabIntegrations" class="seg" data-full-only><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#link></use></svg> Integrations</button>
     <button id="tabData" class="seg"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#archive></use></svg> Data</button>
+    <button id="tabBackup" class="seg" data-desktop-only hidden><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#hard-drive></use></svg> Backup</button>
   </div>
 
   <div id="paneAccount" class="settings-pane" hidden>
@@ -386,6 +387,60 @@
       </div>
     </div>
   </section>
+  </div>
+
+  <!-- ===================== Backup (#546): desktop, administrator ===================== -->
+  <div id="paneBackup" class="settings-pane" hidden>
+    <section>
+      <div class="sec-head"><h2>Backups</h2></div>
+      <div class="hint" style="margin-top:0">A copy of everything in this Grimoire, kept in a folder you choose.
+        <a href="/help.html#backups">More in Help</a></div>
+      <div id="bkNotice"></div>
+
+      <div class="grp">
+        <div class="sec-head"><h3>Last backup</h3>
+          <button id="bkRun" class="gold"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#hard-drive></use></svg> Back up now</button></div>
+        <div id="bkLast"></div>
+        <div id="bkRunStatus" class="status"></div>
+      </div>
+
+      <div class="grp">
+        <div class="sec-head"><h3>Where and how often</h3></div>
+        <div class="fields">
+          <label class="span2">Backup folder
+            <input id="bkFolder" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. E:\Grimoire backups"></label>
+          <label>How often
+            <select id="bkSchedule">
+              <option value="daily">Every day</option>
+              <option value="weekly">Every week</option>
+              <option value="off">Only when I press Back up now</option>
+            </select></label>
+          <label>Backups to keep
+            <input id="bkKeep" type="number" min="1" max="365" step="1"></label>
+        </div>
+        <div class="hint">A USB drive, or your OneDrive, Google Drive or Dropbox folder. Paste the folder's path from File Explorer's address bar.</div>
+        <div class="hint" id="bkDriveNote" hidden>This folder is on the same drive as Grimoire's own data, so one dead drive would take both. A USB drive or a cloud-synced folder is safer.</div>
+        <label class="row" style="margin-top:10px"><input type="checkbox" id="bkPrices"> <span>Include the price history<span id="bkPricesSize"></span></span></label>
+        <div class="hint" style="margin-top:0">The data feed brings back only the last 90 days of prices by itself. Tick this to keep older price history too; each backup gets about this much bigger.</div>
+        <div class="modal-actions" style="margin-top:10px">
+          <span class="spacer"></span>
+          <button id="bkSave" class="primary">Save backup settings</button>
+        </div>
+        <div id="bkStatus" class="status"></div>
+      </div>
+
+      <div class="grp">
+        <div class="sec-head"><h3>Restore</h3>
+          <button id="bkPick"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#upload></use></svg> Restore from another file…</button></div>
+        <input type="file" id="bkFile" accept=".grimoire-backup" hidden>
+        <div class="list-wrap">
+          <table class="list" data-sort id="bkTable"><thead><tr>
+            <th>Made</th><th class="hide-sm">Grimoire version</th><th class="hide-sm">Accounts</th><th class="num">Size</th><th><span class="sr-only">Restore</span></th>
+          </tr></thead><tbody id="bkRows"></tbody></table>
+        </div>
+        <div id="bkRestoreStatus" class="status"></div>
+      </div>
+    </section>
   </div>
 
 </main>

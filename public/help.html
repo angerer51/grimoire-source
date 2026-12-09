@@ -581,6 +581,13 @@
             <li><b>On your computer</b>: set up Grimoire and create your account, press <b>Skip</b> on the welcome tour, then, before adding anything, go to <b>Settings → Data → Move in from the hosted site</b> and choose the file. Grimoire shows what's in it first; press <b>Move in</b>. Your account takes the website's name, with the password you chose on the computer. It only works on a fresh copy with nothing in it yet, and it moves everything or nothing.</li>
           </ol>
           Never in the file: passwords, two-factor sign-in, the kiosk PIN, and the Mana Pool and shipping connections. Afterwards, connect Mana Pool again (Settings → Integrations), set the kiosk PIN again, and give each member a password under <b>Admin → Accounts</b> (<b>Set a new password</b>). Members keep their place in the store. The website's earlier versions (Revisions) stay behind, and the computer gets card data and price history from the daily data feed. Anything you change on the website after downloading isn't in the file, so download it last.</li>
+        <li id="backups" data-desktop-only hidden><b>Backups</b> (Settings → Backup, desktop Grimoire, the administrator only): a copy of everything in this Grimoire, in a folder you choose, so a dead drive or a lost PC doesn't take your data with it.
+          <ul>
+            <li><b>Where</b>: a USB drive, or your own OneDrive, Google Drive or Dropbox folder (it then goes to the cloud too). Copy the folder's path from File Explorer's address bar into <b>Backup folder</b> and press <b>Save backup settings</b>. A folder on the same drive as Grimoire itself doesn't help when that drive dies.</li>
+            <li><b>When</b>: every day (the default) or every week, the first time Grimoire runs that day, or only when you press <b>Back up now</b>. If one can't be made (the USB drive isn't plugged in), it tries again an hour later. The newest 14 are kept; older ones are deleted. Settings warns you when backups are off, or none has worked for 3 days.</li>
+            <li><b>What's in one</b>: one file (its name ends in <code>.grimoire-backup</code>) with every account and its password, every store, collection, setting and activity log, and the Mana Pool connection. Keep it as safe as the PC: it holds your customers' details. Card data and earlier versions (Revisions) aren't in it; the price history only if you tick <b>Include the price history</b>. Without it, a restore keeps the price history already on that PC, and on a new PC the data feed brings back only the last 90 days of prices (and 30 days of Selling fast sales): older history is lost unless it's included.</li>
+            <li><b>Restore</b>: press <b>Restore…</b> beside a backup in the list, or <b>Restore from another file…</b> for one somewhere else (a new PC: install Grimoire, create an account, then restore). Grimoire shows what's in it and asks for your password, then restarts to put it back: everything or nothing. Accounts and passwords become the backup's. First Grimoire saves a backup of what's there now, which shows in the list as <b>saved before a restore</b>, so restoring the wrong one can be undone. A backup made by a newer Grimoire is refused until you update.</li>
+          </ul></li>
       </ul>
       <p class="doc-backtop"><a href="#top">↑ Back to top</a></p>
     </section>
@@ -913,6 +920,13 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.09-02</span><span class="ce-date">Dec 9, 2026</span></div>
+      <ul>
+        <li>New: desktop Grimoire backs itself up. <b>Settings → Backup</b> picks a folder (a USB drive, or your own OneDrive, Google Drive or Dropbox folder), every day or every week, and how many backups to keep (14 to start). <b>Back up now</b> makes one straight away, and a warning shows when backups are off or none has worked for 3 days.</li>
+        <li>New: <b>Restore</b> puts a backup back, from the list or from a file on another drive: Grimoire shows what's in it, asks for your password, and restarts to put it back, all or nothing. It first saves a backup of what's there now, so restoring the wrong one can be undone, and a backup from a newer Grimoire is refused until you update.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.09-01</span><span class="ce-date">Dec 9, 2026</span></div>
       <ul>

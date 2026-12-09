@@ -60,6 +60,7 @@ const resetMailLib = require("./lib/resetMail");
 const desktop = require("./lib/desktop");
 const feed = require("./lib/feed");
 const move = require("./lib/move");
+const backup = require("./lib/backup");
 
 const ROOT = path.resolve(__dirname, "..");
 const PUBLIC = path.join(ROOT, "public");
@@ -69,7 +70,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.09-01";
+const VERSION = "2026.12.09-02";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -268,6 +269,9 @@ async function checkRestartRequest(server) {
   // mpSales keeps its tables in that same file; stop() just aborts an
   // in-flight catalog download so it doesn't write after the close.
   mpSales.stop();
+  // #546: a backup in progress holds files open (and may be copying
+  // prices.db, which is waited out before the close below).
+  await backup.stop();
   prices.closeDb();
   // #503: under systemd nobody else is left to save "last active" (bye()
   // does this on a stop), and the exit below follows right after.
@@ -1234,14 +1238,14 @@ route("POST", "/api/move/export", async ({ req, res, user }) => {
 });
 
 /* The upload, as it arrives, into a file under tmp/. Refuses past `cap`. */
-function receiveFile(req, dest, cap) {
+function receiveFile(req, dest, cap, tooBig) {
   return new Promise((resolve, reject) => {
     let size = 0, done = false;
     const out = fs.createWriteStream(dest);
     const fail = e => { if (done) return; done = true; out.destroy(); req.resume(); reject(e); };
     req.on("data", c => {
       size += c.length;
-      if (size > cap) fail(Object.assign(new Error("That file is too big to be a Grimoire move file."), { status: 413 }));
+      if (size > cap) fail(Object.assign(new Error(tooBig || "That file is too big to be a Grimoire move file."), { status: 413 }));
     });
     req.on("error", fail);
     out.on("error", fail);
@@ -1292,6 +1296,86 @@ route("POST", "/api/move/import", async ({ req, res, url, user }) => {
     await fsp.unlink(file).catch(() => {});
     if (stage) await fsp.rm(stage, { recursive: true, force: true }).catch(() => {});
   }
+}, { admin: true, desktop: true });
+
+/* ============================== Local backups (#546) ==============================
+   server/lib/backup.js. Desktop only, the copy's administrator only: a
+   backup holds every account's data and credentials. The schedule runs from
+   runDueJobs(); a restore is staged here and carried out by the next boot
+   (main()), after the normal restart countdown. */
+const BACKUP_MAX_BYTES = 32 * 1024 * 1024 * 1024;
+const RESTORE_REASON = "Restoring a backup";
+// Files brought in through the page for a restore (not from the backup
+// folder): token -> { file, name }. Only the latest is kept.
+const restoreUploads = new Map();
+
+route("GET", "/api/backup", async ({ res }) => {
+  httpu.sendJson(res, 200, await backup.status());
+}, { admin: true, desktop: true });
+
+route("POST", "/api/backup/settings", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 8192);
+  const patch = {};
+  for (const k of ["folder", "schedule", "keep", "prices"]) if (body[k] !== undefined) patch[k] = body[k];
+  const s = await backup.saveSettings(patch, user.username);
+  log("backup settings changed by " + user.username + ": " + (s.folder || "no folder") + ", " + s.schedule + ", keep " + s.keep +
+    (s.prices ? ", with the price history" : ""));
+  httpu.sendJson(res, 200, await backup.status());
+}, { admin: true, desktop: true });
+
+route("POST", "/api/backup/run", async ({ res, user }) => {
+  await backup.start({ manual: true, by: user.username, version: VERSION, db: prices.dbHandle, log: tagLog("backup") });
+  httpu.sendJson(res, 200, await backup.status());
+}, { admin: true, desktop: true });
+
+/* A backup file from somewhere other than the backup folder (another PC's
+   USB drive): read and checked in full, then kept for /api/backup/restore. */
+route("POST", "/api/backup/upload", async ({ req, res, url }) => {
+  const token = httpu.randomId(12).replace(/[^A-Za-z0-9]/g, "x");
+  const file = store.p("tmp", "restore-upload-" + token + ".tmp");
+  try {
+    const size = await receiveFile(req, file, BACKUP_MAX_BYTES, "That file is too big to be a Grimoire backup.");
+    const read = await backup.readBackup(file, null);
+    for (const old of restoreUploads.values()) await fsp.unlink(old.file).catch(() => {});
+    restoreUploads.clear();
+    const name = String(url.searchParams.get("name") || "").slice(0, 200);
+    restoreUploads.set(token, { file, name });
+    httpu.sendJson(res, 200, { token, summary: backup.summary(read, name, size) });
+  } catch (e) {
+    await fsp.unlink(file).catch(() => {});
+    throw e;
+  }
+}, { admin: true, desktop: true });
+
+/* { name } (a file in the backup folder) or { token } (an upload). check:
+   true reads it and says what's in it. Without, the password, then the file
+   is staged and the restart counts down; the next boot swaps it in. */
+route("POST", "/api/backup/restore", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 4096);
+  const settings = await backup.readSettings();
+  const upload = body.token ? restoreUploads.get(String(body.token)) : null;
+  const file = upload ? upload.file : backup.backupFileIn(settings.folder, body.name);
+  if (!file || (!upload && body.token)) { httpu.sendError(res, 404, "That backup isn't there any more. Pick it again."); return; }
+  const name = upload ? upload.name : body.name;
+  if (body.check) {
+    const read = await backup.readBackup(file, null);
+    const size = (await fsp.stat(file)).size;
+    httpu.sendJson(res, 200, { summary: backup.summary(read, name, size) });
+    return;
+  }
+  // Replaces every account's data, logins included: the password again.
+  if (!(await requirePassword(req, user, body.password, res))) return;
+  if (await backup.pendingRestore()) { httpu.sendError(res, 409, "A restore is already waiting for Grimoire to restart."); return; }
+  // A copy of what's here first, in the backup folder (null without one:
+  // then the boot keeps the previous restore-undo/ too).
+  const { read } = await backup.prepareRestore(file, { by: user.username, name },
+    { by: user.username, version: VERSION, db: prices.dbHandle, log: tagLog("backup") });
+  if (upload) { restoreUploads.delete(String(body.token)); await fsp.unlink(upload.file).catch(() => {}); }
+  const at = Date.now() + 10 * 1000;
+  await store.writeRestartRequest({ at, reason: RESTORE_REASON, requestedBy: user.username });
+  PENDING_RESTART = { at, reason: RESTORE_REASON, requestedBy: user.username };
+  log("restore of the backup " + name + " (made " + read.header.createdAt + ") staged by " + user.username + " - restarting in 10s");
+  httpu.sendJson(res, 200, { ok: true, restartAt: at });
 }, { admin: true, desktop: true });
 
 route("POST", "/api/auth/signout-everywhere", async ({ req, res, user }) => {
@@ -1863,6 +1947,8 @@ route("POST", "/api/admin/desktop/feed", async ({ req, res, user }) => {
 route("POST", "/api/admin/restart/cancel", async ({ res, user }) => {
   await store.clearRestartRequest();
   PENDING_RESTART = null;
+  // #546: a restore waits for that restart; cancelled with it.
+  if (await backup.cancelPendingRestore().catch(() => false)) log("[backup] staged restore cancelled by " + user.username);
   log("[restart] cancelled by " + user.username);
   httpu.sendJson(res, 200, { ok: true });
 }, { admin: true });
@@ -4242,6 +4328,14 @@ async function runDueJobs() {
   if (feed.publishing()) {
     try { await feed.publishDue(); } catch (e) { log("[job] data feed build failed: " + e.message); }
   }
+
+  // #546: the desktop's scheduled backup, when one is due (its own state in
+  // backup.json, not jobs.json: a failed one tries again an hour later).
+  // Started, not waited for: a big one takes minutes. Never on the hosted site.
+  if (desktop.on()) {
+    backup.runDue({ version: VERSION, db: prices.dbHandle, log: tagLog("backup") })
+      .catch(e => log("[job] backup failed to start: " + e.message));
+  }
 }
 
 /* The Manapool login the Selling fast cap top-up polls with: the first
@@ -4376,6 +4470,11 @@ function help() {
 }
 
 /* ============================== Boot ============================== */
+/* The command-line flags that do one job and exit, beside a running server
+   on the same data folder (test/backup.test.js keeps this list complete). */
+const ONE_SHOT_FLAGS = ["--help", "-h", "--where", "--add-user", "--invite", "--restart-in", "--stop-in", "--send-digest",
+  "--refresh-cards", "--snapshot-prices", "--migrate-prices-to-sqlite"];
+
 async function main() {
   if (hasArg("--help") || hasArg("-h")) { help(); return; }
 
@@ -4388,6 +4487,11 @@ async function main() {
     console.log(dataDir);
     return;
   }
+
+  // #546: a restore staged before the restart goes in now, before anything
+  // below opens a file of the data folder (desktop.json, prices.db, the
+  // master key). Never in a one-shot command: the server may be running.
+  if (desktop.on() && !ONE_SHOT_FLAGS.some(hasArg)) await backup.applyPendingRestore({ log: tagLog("backup") });
 
   // Desktop mode (#519): this PC only unless the phones switch is on, and
   // nothing fetched from a host off the allowlist, whatever asks.
@@ -4591,6 +4695,7 @@ async function main() {
     clearInterval(restartWatchTimer);
     cards.flushLive();
     mpSales.stop();
+    backup.stop(3000).catch(() => {});
     prices.closeDb();
     auth.flushPresence().catch(() => {});
     // #515: the queued Mana Pool activity rows, written before the exit.

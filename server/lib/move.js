@@ -285,14 +285,20 @@ const CUT_OFF = "The file is incomplete or damaged (the download may have been c
 
 /* Lines of a gzip file, one at a time, whole lines only. Throws on a
    damaged or cut-off file. */
-async function* linesOf(file) {
+async function* linesOf(file, msgs) {
+  // The backup's reader (#546) passes its own words.
+  const words = msgs || { notOurs: NOT_A_MOVE_FILE, cutOff: CUT_OFF };
   const fh = await fsp.open(file, "r");
   try {
     const head = Buffer.alloc(2);
     await fh.read(head, 0, 2, 0);
-    if (head[0] !== 0x1f || head[1] !== 0x8b) throw err(400, NOT_A_MOVE_FILE);
+    if (head[0] !== 0x1f || head[1] !== 0x8b) throw err(400, words.notOurs);
   } finally { await fh.close(); }
-  const gunzip = fs.createReadStream(file).pipe(zlib.createGunzip());
+  // Closed however the reading ends: a caller that stops early (the backup
+  // list reads only the first line) or a throw must not leave the file
+  // open, or Windows won't let anyone delete it.
+  const src = fs.createReadStream(file);
+  const gunzip = src.pipe(zlib.createGunzip());
   let parts = [];
   try {
     for await (const chunk of gunzip) {
@@ -307,9 +313,12 @@ async function* linesOf(file) {
     }
   } catch (e) {
     if (e.status) throw e;
-    throw err(400, CUT_OFF);
+    throw err(400, words.cutOff);
+  } finally {
+    src.destroy();
+    gunzip.destroy();
   }
-  if (parts.length && Buffer.concat(parts).toString("utf8").trim()) throw err(400, CUT_OFF);
+  if (parts.length && Buffer.concat(parts).toString("utf8").trim()) throw err(400, words.cutOff);
 }
 
 /* Reads and checks the whole file. With stageDir, each account's and
@@ -615,5 +624,7 @@ function summary(read) {
 module.exports = {
   KIND, FORMAT, EXT, CREDENTIAL_KEYS, USER_FIELDS, PREF_CONNECTIONS,
   credentialIn, plainUser, plainPrefs, checkPath, exportProblem, writeExport,
-  readMove, importProblem, inUse, commit, stageDirFor, summary
+  readMove, importProblem, inUse, commit, stageDirFor, summary,
+  // For the local backup (#546): the same file shape, path segments and counts.
+  linesOf, SEG, countInto, emptyCounts
 };

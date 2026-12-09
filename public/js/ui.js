@@ -4231,6 +4231,8 @@ window.UI = (function () {
        title, summary (one sentence, for the Help list)
        hosted    optional: true for a tutorial about something only the hosted
                  site has; desktop Grimoire (#519) never shows or lists it
+       desktop   optional: true for one about something only desktop Grimoire
+                 has (#546); the hosted site never shows or lists it
        steps     2-4 of { img, w, h, alt, text }: a WebP under /img/ (from
                  tools/screenshot.js on a scratch server, never live data)
                  and a sentence or two. */
@@ -4315,6 +4317,20 @@ window.UI = (function () {
         { img: "/img/whats-new-mp-activity-2.webp", w: 460, h: 238,
           alt: "A Disconnect and erase Mana Pool? question saying what is deleted and where to check on Mana Pool, with Cancel and Disconnect and erase buttons.",
           text: "Disconnect is now Disconnect and erase: it ends the connection and deletes the sign-in Grimoire kept for you. It asks first, and says where to check on Mana Pool that Grimoire is gone." }
+      ] },
+    { id: "local-backups", released: "2026-12-10", audience: "desktopAdmin", desktop: true,
+      title: "Back up everything to a folder you choose",
+      summary: "Settings has a Backup tab: Grimoire backs up everything to a USB drive or your own OneDrive, Google Drive or Dropbox folder every day, and can put a backup back.",
+      steps: [
+        { img: "/img/whats-new-backup-1.webp", w: 750, h: 258,
+          alt: "Settings, Backup tab, Where and how often: a Backup folder box, How often set to Every day, Backups to keep 14, an Include the price history box saying the data feed brings back only the last 90 days, and Save backup settings.",
+          text: "Settings has a new Backup tab. Paste a folder on a USB drive, or your own OneDrive, Google Drive or Dropbox folder, into Backup folder (copy it from File Explorer's address bar) and press Save backup settings. Grimoire then backs up everything every day and keeps the newest 14." },
+        { img: "/img/whats-new-backup-2.webp", w: 750, h: 99,
+          alt: "Last backup: the date and time it ran, its size, the accounts and stacks in it, and a Back up now button.",
+          text: "Last backup shows when the last one ran and what was in it. Press Back up now for one straight away, before a big change. If backups are off, or none has worked for 3 days (the drive wasn't plugged in), a warning shows here." },
+        { img: "/img/whats-new-backup-3.webp", w: 750, h: 178,
+          alt: "Restore: a list of backups with when each was made (the newest saved before a restore), the Grimoire version, the accounts and the size, each with a Restore button, and Restore from another file above.",
+          text: "To put a backup back, press Restore beside it, or Restore from another file for one somewhere else (on a new PC). Grimoire shows what's in it, asks for your password, and restarts to put it back: everything or nothing. First it saves a backup of what's there now, so the wrong one can be undone." }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */
@@ -4329,7 +4345,9 @@ window.UI = (function () {
     manapool: async () => mpSeller(false),
     // #499: the same people, once an administrator has saved Grimoire's Mana Pool app
     // (before that, Connect Mana Pool can't work, so the tutorial waits, unseen).
-    manapoolApp: async () => mpSeller(true)
+    manapoolApp: async () => mpSeller(true),
+    // #546: desktop Grimoire's administrator, who alone sees Settings -> Backup.
+    desktopAdmin: async () => !!G.desktop && !!G.isAdmin
   };
   async function mpSeller(needApp) {
     if (G.simpleMode) return false;
@@ -4446,8 +4464,9 @@ window.UI = (function () {
       if (fits.length) await playWhatsNew(fits, { must: true, onDone: t => markWhatsNewDone(t.id) });
     } catch (e) { console.error(e); }
   }
-  // The tutorials for this kind of server: desktop Grimoire (#519) skips hosted-only ones.
-  const whatsNewHere = () => WHATS_NEW.filter(t => !(t.hosted && G.desktop));
+  // The tutorials for this kind of server: desktop Grimoire (#519) skips hosted-only ones,
+  // the hosted site desktop-only ones (#546).
+  const whatsNewHere = () => WHATS_NEW.filter(t => !(t.hosted && G.desktop) && !(t.desktop && !G.desktop));
   /* For Help's list (newest first) and its Replay buttons. */
   const whatsNew = {
     list: () => whatsNewHere().reverse().map(t => ({ id: t.id, title: t.title, summary: t.summary, released: t.released, steps: t.steps.length })),

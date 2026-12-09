@@ -279,6 +279,180 @@
     };
   }
 
+  /* ============================== Backup (#546) ============================== */
+  /* Desktop Grimoire's own backups (server/lib/backup.js), for the copy's
+     administrator: where and how often, Back up now, the last result and its
+     warning, and restoring one (from the folder's list, or a file picked
+     here). The restore itself happens in the restart that follows. */
+  const sizeOf = b => {
+    const n = Number(b) || 0;
+    return n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+  };
+  const whenOf = iso => (iso ? new Date(iso).toLocaleString() : "");
+  const dayOf = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+  let bk = null, bkPoll = null;
+
+  function drawBackup() {
+    const s = bk;
+    const notes = [];
+    const w = s.warning;
+    if (s.restorePending) {
+      notes.push(callout("warn", "hourglass", "<h3>Restoring</h3>Grimoire restarts in a moment to put back the backup from " +
+        G.esc(whenOf(s.restorePending.createdAt)) + "."));
+    } else if (s.restore && Date.now() - Date.parse(s.restore.at) < 7 * 86400000) {
+      notes.push(s.restore.ok
+        ? callout("", "circle-check", "<h3>Restored</h3>The backup from " + G.esc(whenOf(s.restore.createdAt)) + " was put back on " +
+          G.esc(whenOf(s.restore.at)) + "." + (s.restore.before ? " What was here before it is in the list below, saved before a restore."
+          : s.undoDir ? " What was here before it is kept in <b>" + G.esc(s.undoDir) + "</b>." : ""))
+        : callout("bad", "octagon-x", "<h3>The restore didn't happen</h3>" + G.esc(s.restore.error || "") + " Nothing was changed."));
+    }
+    if (w && w.kind === "nofolder") {
+      notes.push(callout("warn", "triangle-alert", "<h3>Backups are off</h3>Choose a folder below, so a dead drive or a lost PC can't take your data with it."));
+    } else if (w && w.kind === "off") {
+      notes.push(callout("warn", "triangle-alert", "<h3>Automatic backups are off</h3>" +
+        (w.lastOkAt ? "The last backup was on " + G.esc(dayOf(w.lastOkAt)) + "." : "There's no backup yet.") + " Pick Every day below to back up on its own."));
+    } else if (w && w.kind === "failing") {
+      notes.push(callout("bad", "triangle-alert", "<h3>Backups aren't working</h3>" +
+        (w.lastOkAt ? "The last one that worked was on " + G.esc(dayOf(w.lastOkAt)) + "." : "None has worked yet.") +
+        (w.error ? " The latest try said: " + G.esc(w.error) + "." : "") + " Check the drive is plugged in, then press Back up now."));
+    }
+    $("bkNotice").innerHTML = notes.join("");
+
+    const run = s.running;
+    const last = s.last;
+    $("bkLast").innerHTML = run
+      ? '<div class="hint" style="margin-top:0">Backing up' + (run.total ? ": " + Math.min(run.done, run.total).toLocaleString() + " of " + run.total.toLocaleString() + " files" : "") +
+        (run.phase === "prices" ? " (copying the price history)" : run.phase === "checking" ? " (checking it reads back)" : "") + "…</div>"
+      : !last ? '<div class="hint" style="margin-top:0">No backup yet.</div>'
+      : last.ok
+        ? '<div class="hint" style="margin-top:0"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#circle-check></use></svg> ' +
+          G.esc(whenOf(last.at)) + (last.reason === "before-restore" ? " (before a restore)" : last.manual ? " (Back up now)" : "") + ": " + G.esc(sizeOf(last.size)) +
+          (last.counts ? ", " + plural(last.counts.accounts, "account") + ", " + plural(last.counts.stacks, "stack") : "") + ".</div>"
+        : '<div class="hint" style="margin-top:0"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#octagon-x></use></svg> ' +
+          G.esc(whenOf(last.at)) + ": didn't work. " + G.esc(last.error || "") + "</div>";
+    $("bkRun").disabled = !!run || !s.folder || !!s.restorePending;
+    $("bkRun").title = run ? "A backup is running." : !s.folder ? "Choose a folder first." : s.restorePending ? "A restore is waiting for the restart." : "";
+
+    $("bkDriveNote").hidden = !s.sameDrive;
+    $("bkPricesSize").textContent = s.pricesBytes ? " (" + sizeOf(s.pricesBytes) + ")" : "";
+
+    const rows = s.backups || [];
+    $("bkRows").innerHTML = !s.folder
+      ? UI.emptyRow(5, { icon: "generic", title: "No backup folder yet", hint: "Choose one above and press <b>Save backup settings</b>." })
+      : !rows.length
+        ? UI.emptyRow(5, { icon: "generic", title: "No backups in this folder yet", hint: "Press <b>Back up now</b> to make the first one." })
+        : rows.map(b => "<tr>" +
+          '<td data-v="' + (Date.parse(b.createdAt) || 0) + '">' + G.esc(whenOf(b.createdAt)) + (b.reason === "before-restore" ? ' <span class="muted">saved before a restore</span>' : "") +
+          (b.includesPrices ? ' <span class="muted hide-sm">with price history</span>' : "") + "</td>" +
+          '<td class="hide-sm">' + (b.appVersion ? G.esc(b.appVersion) : '<span class="faint">—</span>') + "</td>" +
+          '<td class="hide-sm">' + G.esc((b.accounts || []).join(", ")) + "</td>" +
+          '<td class="num" data-v="' + b.size + '">' + G.esc(sizeOf(b.size)) + "</td>" +
+          "<td>" + (b.problem
+            ? '<span class="muted" title="' + G.esc(b.problem) + '">' + (/newer Grimoire/.test(b.problem) ? "Needs a newer Grimoire" : "Can't be read") + "</span>"
+            : '<button class="small" data-restore="' + G.esc(b.name) + '">Restore…</button>') + "</td></tr>").join("");
+    $("bkRows").querySelectorAll("[data-restore]").forEach(btn => {
+      btn.disabled = !!run || !!s.restorePending;
+      btn.onclick = () => restoreBackup({ name: btn.dataset.restore }, btn);
+    });
+
+    clearTimeout(bkPoll);
+    if (run) bkPoll = setTimeout(loadBackup, 1500);
+  }
+
+  async function loadBackup(fillForm) {
+    try {
+      bk = await G.api("/api/backup");
+    } catch (e) { UI.setStatus("bkStatus", e.message, "err"); return; }
+    if (fillForm) {
+      $("bkFolder").value = bk.folder || "";
+      $("bkSchedule").value = bk.schedule;
+      $("bkKeep").value = bk.keep;
+      $("bkPrices").checked = !!bk.prices;
+    }
+    drawBackup();
+  }
+
+  /* The confirm for a backup about to replace everything, from its summary. */
+  function restoreQuestion(s) {
+    const c = s.counts || {};
+    return "Put back the backup from " + whenOf(s.createdAt) + "?\n\n" +
+      "It replaces everything in this copy of Grimoire with what was in it then: " + plural(c.accounts, "account") +
+      (s.accounts && s.accounts.length ? " (" + s.accounts.join(", ") + ")" : "") + ", " +
+      (c.stores ? plural(c.stores, "store") + ", " : "") + plural(c.stacks, "stack") + " (" + plural(c.cards, "card") + ") in " +
+      plural(c.locations, "bin") + ", " + plural(c.orders, "Mana Pool order") + ", every setting" +
+      (s.includesPrices ? " and the price history" : "") + ". Accounts and passwords become the backup's.\n\n" +
+      (bk && bk.folder ? "First a backup of what's here now is saved in your backup folder, so you can go back to it."
+        : "What's here now is kept aside in Grimoire's data folder.") + " Grimoire restarts to do it, which takes a moment.";
+  }
+
+  async function restoreBackup(which, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      let summary = which.summary;
+      if (!summary) {
+        UI.setStatus("bkRestoreStatus", "Checking the backup…", "work");
+        summary = (await G.api("/api/backup/restore", { method: "POST", body: { name: which.name, check: true } })).summary;
+      }
+      UI.setStatus("bkRestoreStatus", "", "");
+      const ok = await UI.confirmDialog(restoreQuestion(summary), { title: "Restore this backup?", danger: true, okLabel: "Restore" });
+      if (!ok) return;
+      const password = await UI.promptDialog("Your password", { title: "Restore this backup", password: true, okLabel: "Restore" });
+      if (password == null) return;
+      UI.setStatus("bkRestoreStatus", bk && bk.folder ? "Backing up what's here first, then getting the backup ready…" : "Getting the backup ready…", "work");
+      await G.api("/api/backup/restore", { method: "POST", body: Object.assign({ password }, which.token ? { token: which.token } : { name: which.name }) });
+      UI.setStatus("bkRestoreStatus", "Ready. Grimoire restarts in a few seconds to put the backup back, then this page reloads.", "ok");
+      loadBackup();
+    } catch (e) {
+      UI.setStatus("bkRestoreStatus", e.message, "err");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function wireBackup() {
+    if (!G.desktop || !G.isAdmin) { $("tabBackup").hidden = true; return; }
+    $("bkSave").onclick = async () => {
+      const keep = Number($("bkKeep").value);
+      $("bkSave").disabled = true;
+      UI.setStatus("bkStatus", "Checking the folder…", "work");
+      try {
+        bk = await G.api("/api/backup/settings", { method: "POST", body: {
+          folder: $("bkFolder").value.trim(), schedule: $("bkSchedule").value, keep, prices: $("bkPrices").checked
+        } });
+        $("bkFolder").value = bk.folder;
+        UI.setStatus("bkStatus", "Saved.", "ok");
+        drawBackup();
+      } catch (e) { UI.setStatus("bkStatus", e.message, "err"); }
+      $("bkSave").disabled = false;
+    };
+    $("bkRun").onclick = async () => {
+      $("bkRun").disabled = true;
+      UI.setStatus("bkRunStatus", "", "");
+      try { bk = await G.api("/api/backup/run", { method: "POST" }); drawBackup(); }
+      catch (e) { UI.setStatus("bkRunStatus", e.message, "err"); loadBackup(); }
+    };
+    $("bkPick").onclick = () => { $("bkFile").value = ""; $("bkFile").click(); };
+    $("bkFile").onchange = async () => {
+      const file = $("bkFile").files[0];
+      if (!file) return;
+      $("bkPick").disabled = true;
+      UI.setStatus("bkRestoreStatus", "Reading " + file.name + "…", "work");
+      try {
+        const res = await fetch("/api/backup/upload?name=" + encodeURIComponent(file.name), {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/octet-stream", Accept: "application/json" }, body: file
+        });
+        if (!res.ok) throw await errorOf(res);
+        const r = await res.json();
+        await restoreBackup({ token: r.token, summary: r.summary });
+      } catch (e) {
+        UI.setStatus("bkRestoreStatus", e.message, "err");
+      }
+      $("bkPick").disabled = false;
+    };
+    loadBackup(true);
+  }
+
   /* ============================== Revisions ============================== */
   /* #185: both name the inventory this page loaded (G.loadedOwner), so a
      tab left on one store neither lists nor restores another store's
@@ -1248,6 +1422,7 @@
     wireRecoveryCode();
     wireMoveOut();
     wireMoveIn();
+    wireBackup();
     $("pwSave").onclick = changePassword;
     $("signOutAll").onclick = async () => {
       const ok = await UI.confirmDialog("Sign out of every device, including this one?", { title: "Sign out everywhere?" });
@@ -1355,7 +1530,8 @@
       { id: "prefs", button: "tabPrefs", panes: ["panePrefs"] },
       { id: "shipping", button: "tabShipping", panes: ["paneShipping"] },
       { id: "integrations", button: "tabIntegrations", panes: ["paneIntegrations"] },
-      { id: "data", button: "tabData", panes: ["paneData"] }
+      { id: "data", button: "tabData", panes: ["paneData"] },
+      { id: "backup", button: "tabBackup", panes: ["paneBackup"] }
     ];
     // The tab holding the box a bare #anchor names, if any.
     const anchorTab = () => {
