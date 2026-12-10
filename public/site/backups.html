@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Backups · Grimoire</title>
+<meta name="description" content="Set up automatic backups of Grimoire on your own computer to a USB drive or a OneDrive, Google Drive or Dropbox folder, and restore from one.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='2' fill='%23151617'/><rect x='8' y='5' width='17' height='22' rx='1.5' fill='%231d1e21' stroke='%23f26b1d' stroke-width='2'/><path d='M18.6 11.4l3.4 4.6-3.4 4.6-3.4-4.6z' fill='%23f26b1d'/></svg>">
+<meta name="theme-color" content="#151617">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/site/site.css">
+</head>
+<body class="landing site">
+<!-- #550: the public resource site. Static HTML, no scripts. Hosted server only
+     (404 on a desktop copy), never in the app's service worker. The video slots
+     (the video: markers) are filled by tools/build-site.js from
+     videos.json: edit that file and run the tool, not these pages. -->
+<header class="s-top">
+  <div class="s-top-in">
+    <a class="brand" href="/site/">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="9" y="5" width="18" height="22" rx="1" fill="#d9d7cf"/>
+      <rect x="5.5" y="4" width="19" height="24" rx="1.5" fill="#1d1e21" stroke="#f26b1d" stroke-width="1.5"/>
+      <path d="M10.2 4.9v22.2" stroke="#f26b1d" stroke-width="1.2" opacity=".75"/>
+      <path d="M17.4 11.2 20.8 16l-3.4 4.8L14 16z" fill="#f26b1d"/>
+    </svg>
+    Grimoire
+    </a>
+    <nav aria-label="Guides">
+      <ul class="s-nav">
+      <li><a href="/site/">Home</a></li>
+      <li><a href="/site/install.html">Install</a></li>
+      <li><a href="/site/first-setup.html">First-time setup</a></li>
+      <li><a href="/site/moving.html">Moving from the website</a></li>
+      <li><a href="/site/mana-pool.html">Mana Pool</a></li>
+      <li><a href="/site/phones.html">Phones</a></li>
+      <li><a href="/site/backups.html" aria-current="page">Backups</a></li>
+      <li><a href="/site/updating.html">Updating</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main class="s-main">
+  <h1>Backups</h1>
+  <p class="s-lead">Your data lives on your computer, so a dead drive or a lost PC takes it with it unless you keep copies. Grimoire can make them for you.</p>
+  <!--video:backups--><!--/video-->
+  <h2>Set it up</h2>
+  <ol class="s-steps">
+    <li>Open <b>Settings → Backup</b> (the administrator sees it).</li>
+    <li>Copy a folder's path from File Explorer's address bar into <b>Backup folder</b>. Use a USB drive, or your own OneDrive, Google Drive or Dropbox folder (it then reaches the cloud too). A folder on the same drive as Grimoire doesn't help when that drive dies.</li>
+    <li>Choose <b>How often</b> (every day or every week, the first time Grimoire runs that day, or only when you press <b>Back up now</b>) and how many <b>Backups to keep</b> (14 to start; older ones are deleted).</li>
+    <li>Press <b>Save backup settings</b>.
+      <figure class="shot"><img src="/site/img/settings-backup.webp" width="988" height="700" loading="lazy" alt="Grimoire's Settings, Backup tab: a warning that backups are off, then the backup folder, how often and how many to keep, and the Save backup settings button."><figcaption>Settings → Backup.</figcaption></figure></li>
+  </ol>
+  <p>If a backup can't be made (the USB drive isn't plugged in), Grimoire tries again an hour later. Settings warns you when backups are off, or when none has worked for 3 days.</p>
+
+  <h2>What's in a backup</h2>
+  <p>One file, its name ending in <code>.grimoire-backup</code>, with every account and its password, every store, collection, setting and activity log, and the Mana Pool connection. Keep it as safe as the PC: it holds your customers' details.</p>
+  <p>Card data and earlier versions (Revisions) aren't in it. Price history is only in it if you tick <b>Include the price history</b>; without it, a new PC gets the last 90 days of prices back from the data feed, and older history is lost.</p>
+
+  <h2>Restore</h2>
+  <ol class="s-steps">
+    <li>On a new PC, <a href="/site/install.html">install Grimoire</a> and make an account first.</li>
+    <li>In <b>Settings → Backup</b> press <b>Restore…</b> beside a backup in the list, or <b>Restore from another file…</b> for one somewhere else.</li>
+    <li>Grimoire shows what's in it and asks for your password, then restarts to put it back: everything or nothing. Accounts and passwords become the backup's.</li>
+  </ol>
+  <p>First Grimoire saves a backup of what's there now, listed as <b>saved before a restore</b>, so restoring the wrong one can be undone. A backup made by a newer Grimoire is refused until you <a href="/site/updating.html">update</a>.</p>
+
+  <h2>By hand</h2>
+  <p>Quit Grimoire and copy the folder <code>%LOCALAPPDATA%\Grimoire Desktop\data</code> somewhere safe.</p>
+  <div class="s-pager">
+    <a href="/site/phones.html">&larr; Phones</a>
+    <a href="/site/updating.html">Updating &rarr;</a>
+  </div>
+</main>
+<footer class="s-foot">
+  <div class="s-foot-in">
+    <p>Questions, bugs and ideas are welcome as <a href="https://github.com/angerer51/grimoire-source/issues" rel="noopener noreferrer">issues on GitHub</a>. Changes to the code from outside aren't accepted.</p>
+    <p>Free to run and change for yourself or your store; you can't offer it to others as a hosted service (Elastic License 2.0). Code: <a href="https://github.com/angerer51/grimoire-source" rel="noopener noreferrer">github.com/angerer51/grimoire-source</a>.</p>
+  </div>
+</footer>
+</body>
+</html>

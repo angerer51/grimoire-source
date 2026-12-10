@@ -71,7 +71,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.09-06";
+const VERSION = "2026.12.09-07";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -479,7 +479,12 @@ async function handle(req, res) {
   // exact-match gate below sees the same name serveStatic() will open.
   // Warehouse Mode (#386) is its own installed app, scoped to the /rf/ folder.
   if (pathname === "/rf") { httpu.redirect(res, "/rf/"); return; }
-  if (pathname !== "/rf/" && !httpu.isCanonicalStaticPath(pathname)) { httpu.sendError(res, 404, "Not found"); return; }
+  // #550: the public resource site (public/site/), static pages for people who
+  // haven't installed Grimoire. Hosted only: a desktop copy has no front door.
+  const isSite = pathname === "/site" || pathname.startsWith("/site/");
+  if (isSite && desktop.on()) { httpu.sendError(res, 404, "Not found"); return; }
+  if (pathname === "/site") { httpu.redirect(res, "/site/"); return; }
+  if (pathname !== "/rf/" && pathname !== "/site/" && !httpu.isCanonicalStaticPath(pathname)) { httpu.sendError(res, 404, "Not found"); return; }
 
   // A kiosk sees its own screen and nothing else: every other page, signed
   // in or public, goes back to it. Scripts, styles and icons are served as
@@ -497,13 +502,15 @@ async function handle(req, res) {
       return;
     }
   }
-  if (pathname.endsWith(".html") && !isAppPage && !isKioskPage && !PUBLIC_PAGES.has(pathname)) {
+  if (pathname.endsWith(".html") && !isAppPage && !isKioskPage && !isSite && !PUBLIC_PAGES.has(pathname)) {
     httpu.sendError(res, 404, "Not found");
     return;
   }
 
-  const target = (pathname === "/") ? "/index.html" : (pathname === "/rf/") ? "/rf/index.html" : (PAGE_ALIASES[pathname] || pathname);
-  const served = await httpu.serveStatic(req, res, PUBLIC, target);
+  const target = (pathname === "/") ? "/index.html" : (pathname === "/rf/") ? "/rf/index.html" : (pathname === "/site/") ? "/site/index.html" : (PAGE_ALIASES[pathname] || pathname);
+  // The site's guides may embed a YouTube video (no cookies until played); the app itself never frames anything.
+  const siteCsp = isSite ? { headers: { "Content-Security-Policy": httpu.SECURITY_HEADERS["Content-Security-Policy"] + "; frame-src https://www.youtube-nocookie.com" } } : undefined;
+  const served = await httpu.serveStatic(req, res, PUBLIC, target, siteCsp);
   if (!served) {
     if (pathname === "/favicon.ico") { httpu.sendRaw(res, 204, { "Content-Length": 0 }, null); return; }
     httpu.sendText(res, 404, "Not found: " + pathname);

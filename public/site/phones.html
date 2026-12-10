@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phones on your Wi-Fi · Grimoire</title>
+<meta name="description" content="Use Grimoire's Warehouse Mode on phones and tablets on the same Wi-Fi as the computer running Grimoire.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='2' fill='%23151617'/><rect x='8' y='5' width='17' height='22' rx='1.5' fill='%231d1e21' stroke='%23f26b1d' stroke-width='2'/><path d='M18.6 11.4l3.4 4.6-3.4 4.6-3.4-4.6z' fill='%23f26b1d'/></svg>">
+<meta name="theme-color" content="#151617">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/site/site.css">
+</head>
+<body class="landing site">
+<!-- #550: the public resource site. Static HTML, no scripts. Hosted server only
+     (404 on a desktop copy), never in the app's service worker. The video slots
+     (the video: markers) are filled by tools/build-site.js from
+     videos.json: edit that file and run the tool, not these pages. -->
+<header class="s-top">
+  <div class="s-top-in">
+    <a class="brand" href="/site/">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="9" y="5" width="18" height="22" rx="1" fill="#d9d7cf"/>
+      <rect x="5.5" y="4" width="19" height="24" rx="1.5" fill="#1d1e21" stroke="#f26b1d" stroke-width="1.5"/>
+      <path d="M10.2 4.9v22.2" stroke="#f26b1d" stroke-width="1.2" opacity=".75"/>
+      <path d="M17.4 11.2 20.8 16l-3.4 4.8L14 16z" fill="#f26b1d"/>
+    </svg>
+    Grimoire
+    </a>
+    <nav aria-label="Guides">
+      <ul class="s-nav">
+      <li><a href="/site/">Home</a></li>
+      <li><a href="/site/install.html">Install</a></li>
+      <li><a href="/site/first-setup.html">First-time setup</a></li>
+      <li><a href="/site/moving.html">Moving from the website</a></li>
+      <li><a href="/site/mana-pool.html">Mana Pool</a></li>
+      <li><a href="/site/phones.html" aria-current="page">Phones</a></li>
+      <li><a href="/site/backups.html">Backups</a></li>
+      <li><a href="/site/updating.html">Updating</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main class="s-main">
+  <h1>Phones on your Wi-Fi</h1>
+  <p class="s-lead">Grimoire on your own computer opens on that computer only. One switch lets phones and tablets on the same Wi-Fi use Warehouse Mode for picking and putting away on the floor.</p>
+  <!--video:phones--><!--/video-->
+  <ol class="s-steps">
+    <li>In Grimoire open <b>Admin → System</b> and tick <b>Let phones on this Wi-Fi connect</b>. You can also do this in the setup.
+      <figure class="shot"><img src="/site/img/setup-phones.webp" width="600" height="470" loading="lazy" alt="The setup's phones step, with the tick box Let phones on this Wi-Fi connect."><figcaption>The same switch appears in the setup and under Admin → System.</figcaption></figure></li>
+    <li>Grimoire restarts, which takes a few seconds, then shows a <b>QR code</b>.</li>
+    <li>If Windows asks whether to let <b>Node.js JavaScript Runtime</b> use the network, that's Grimoire: allow it on <b>private networks</b>, or phones can't reach it.</li>
+    <li>Scan the QR code with a phone on the same Wi-Fi and sign in. Everyone still signs in with their own login.</li>
+  </ol>
+  <p>Untick the switch to go back to this computer only.</p>
+  <div class="s-note"><p>Grimoire has to be running on the computer for phones to work. Closing its window leaves it running in the tray by the clock; quitting it from the tray menu stops it.</p></div>
+  <div class="s-pager">
+    <a href="/site/mana-pool.html">&larr; Mana Pool</a>
+    <a href="/site/backups.html">Backups &rarr;</a>
+  </div>
+</main>
+<footer class="s-foot">
+  <div class="s-foot-in">
+    <p>Questions, bugs and ideas are welcome as <a href="https://github.com/angerer51/grimoire-source/issues" rel="noopener noreferrer">issues on GitHub</a>. Changes to the code from outside aren't accepted.</p>
+    <p>Free to run and change for yourself or your store; you can't offer it to others as a hosted service (Elastic License 2.0). Code: <a href="https://github.com/angerer51/grimoire-source" rel="noopener noreferrer">github.com/angerer51/grimoire-source</a>.</p>
+  </div>
+</footer>
+</body>
+</html>

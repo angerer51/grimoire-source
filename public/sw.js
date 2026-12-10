@@ -90,6 +90,7 @@ self.addEventListener("fetch", event => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith("/api/")) return; // always live, never cached
+  if (url.pathname.startsWith("/site/")) return; // #550: the public resource site is not part of the app, never cached here
 
   if (req.mode === "navigate" && url.pathname.startsWith("/rf/")) {
     event.respondWith(fetch(req).catch(() => new Response(RF_OFFLINE_PAGE, { headers: { "Content-Type": "text/html; charset=utf-8" } })));

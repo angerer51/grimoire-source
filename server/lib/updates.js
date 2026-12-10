@@ -43,7 +43,8 @@ let needsUpdate = () => false;
 let enabled = true;
 let state = { checkedAt: null, latest: null, error: null };   // update.json
 let checking = null;
-let install = null;              // { phase, version, got, total, error, at }
+let install = null;              // { phase, version, got, total, error, at }; phase: downloading,
+                                 // checking, starting, started (setup open), closed (setup ended, no update), failed
 let timers = [];
 
 const urls = () => desktop.updateUrls(cfg);
@@ -227,13 +228,27 @@ async function downloadVerified(latest, dir, onBytes) {
 }
 
 /* Starts the setup on this install's folder, detached so it outlives this
-   server (which it stops). /update keeps its window in front of Grimoire's. */
-function launchSetup(file, dir, spawnFn) {
+   server (which it stops). /update keeps its window in front of Grimoire's.
+   onExit(code) runs if the setup ends while this server still runs. An
+   update that goes through stops this server first (Grimoire.exe --quit), so
+   that means the setup was cancelled or failed (#561). */
+function launchSetup(file, dir, spawnFn, onExit) {
   return new Promise((resolve, reject) => {
     const child = (spawnFn || spawn)(file, ["/update", "/dir=" + dir], { cwd: path.dirname(file), detached: true, stdio: "ignore", windowsHide: false });
     child.once("error", reject);
-    child.once("spawn", () => { child.unref(); resolve(); });
+    child.once("spawn", () => {
+      child.unref();   // its exit is still reported; it just doesn't keep this server up
+      if (onExit) child.once("exit", code => onExit(code));
+      resolve();
+    });
   });
+}
+
+/* The setup closed without updating (#561): Admin offers Update again. */
+function setupEnded(job, code) {
+  if (install !== job || !["starting", "started"].includes(job.phase)) return;
+  job.phase = "closed";
+  log("update to " + job.version + ": the setup closed without updating (exit code " + code + "); still on " + current);
 }
 
 const downloadDir = () => path.join(os.tmpdir(), "grimoire-update");
@@ -258,8 +273,8 @@ function startInstall(by) {
       if ((await sha256File(file)) !== sha256) throw new Error("the downloaded setup changed after it was checked, so it wasn't run");
       job.phase = "starting";
       log("update to " + latest.version + ": setup checked (sha256 " + sha256 + "), starting it");
-      await launchSetup(file, dir);
-      job.phase = "started";
+      await launchSetup(file, dir, null, code => setupEnded(job, code));
+      if (job.phase === "starting") job.phase = "started";
       log("update to " + latest.version + ": the setup is open; it stops Grimoire when the update starts");
     } catch (e) {
       job.phase = "failed";
@@ -313,5 +328,6 @@ async function init(config, opts) {
 module.exports = {
   init, check, tick, status, setEnabled, startInstall, UA,
   // for tests
-  _: { parseRelease, fetchLatest, downloadVerified, launchSetup, get, newer: v => newer(v), setupName, VERSION_RE }
+  _: { parseRelease, fetchLatest, downloadVerified, launchSetup, setupEnded, get,
+    setInstall: job => { install = job; }, newer: v => newer(v), setupName, VERSION_RE }
 };

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>First-time setup · Grimoire</title>
+<meta name="description" content="Make your Grimoire account and answer the short setup: moving from the website, card data, Mana Pool, phones and backups.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='2' fill='%23151617'/><rect x='8' y='5' width='17' height='22' rx='1.5' fill='%231d1e21' stroke='%23f26b1d' stroke-width='2'/><path d='M18.6 11.4l3.4 4.6-3.4 4.6-3.4-4.6z' fill='%23f26b1d'/></svg>">
+<meta name="theme-color" content="#151617">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/site/site.css">
+</head>
+<body class="landing site">
+<!-- #550: the public resource site. Static HTML, no scripts. Hosted server only
+     (404 on a desktop copy), never in the app's service worker. The video slots
+     (the video: markers) are filled by tools/build-site.js from
+     videos.json: edit that file and run the tool, not these pages. -->
+<header class="s-top">
+  <div class="s-top-in">
+    <a class="brand" href="/site/">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="9" y="5" width="18" height="22" rx="1" fill="#d9d7cf"/>
+      <rect x="5.5" y="4" width="19" height="24" rx="1.5" fill="#1d1e21" stroke="#f26b1d" stroke-width="1.5"/>
+      <path d="M10.2 4.9v22.2" stroke="#f26b1d" stroke-width="1.2" opacity=".75"/>
+      <path d="M17.4 11.2 20.8 16l-3.4 4.8L14 16z" fill="#f26b1d"/>
+    </svg>
+    Grimoire
+    </a>
+    <nav aria-label="Guides">
+      <ul class="s-nav">
+      <li><a href="/site/">Home</a></li>
+      <li><a href="/site/install.html">Install</a></li>
+      <li><a href="/site/first-setup.html" aria-current="page">First-time setup</a></li>
+      <li><a href="/site/moving.html">Moving from the website</a></li>
+      <li><a href="/site/mana-pool.html">Mana Pool</a></li>
+      <li><a href="/site/phones.html">Phones</a></li>
+      <li><a href="/site/backups.html">Backups</a></li>
+      <li><a href="/site/updating.html">Updating</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main class="s-main">
+  <h1>First-time setup</h1>
+  <p class="s-lead">The first time Grimoire opens you make an account, then answer a few questions, one at a time. Every question can be skipped and changed later.</p>
+  <!--video:first-setup--><!--/video-->
+  <ol class="s-steps">
+    <li><b>Make your account.</b> Press <b>Create one</b> and choose a name and password. The first account is the owner. Grimoire then shows a <b>recovery code</b>. Write it down and keep it somewhere safe: Grimoire on your own computer sends no email, so the code is how you get back in if you forget your password.</li>
+    <li><b>Moving from the website?</b> This question comes first. If you've used Grimoire at grimoire-tracker.com, answer <b>Yes, I'm moving from the website</b> and read <a href="/site/moving.html">Moving from the website</a>. Otherwise choose <b>No, I'm starting fresh</b>. It's only asked on a fresh copy.
+      <figure class="shot"><img src="/site/img/setup-move.webp" width="600" height="470" loading="lazy" alt="Grimoire's setup, first question: Moving from grimoire-tracker.com, with two answers, Yes I'm moving from the website and No I'm starting fresh."><figcaption>The first question of the setup.</figcaption></figure></li>
+    <li><b>Your store's name.</b> Only when you're starting fresh, and only if other people will work in Grimoire with their own logins. Skip it if it's just you.</li>
+    <li><b>Card data and prices.</b> Once a day Grimoire downloads card data, prices and price history from grimoire-tracker.com. The data only comes to you: Grimoire sends nothing about you or your shop. Turn it off and card data comes straight from Scryfall instead, without price history from other stores.
+      <figure class="shot"><img src="/site/img/setup-feed.webp" width="600" height="470" loading="lazy" alt="The setup's card data and prices step, with a tick box to get card data and prices from Grimoire's data feed."><figcaption>Card data and prices.</figcaption></figure></li>
+    <li><b>Mana Pool.</b> Selling there? Paste your email and access token now, or later: see <a href="/site/mana-pool.html">Connect Mana Pool</a>.
+      <figure class="shot"><img src="/site/img/setup-manapool.webp" width="600" height="470" loading="lazy" alt="The setup's Mana Pool step: a Mana Pool email box and an access token box."><figcaption>Mana Pool, optional.</figcaption></figure></li>
+    <li><b>Phones on this Wi-Fi.</b> For picking and putting away on a phone: see <a href="/site/phones.html">Phones on your Wi-Fi</a>.
+      <figure class="shot"><img src="/site/img/setup-phones.webp" width="600" height="470" loading="lazy" alt="The setup's phones step, with a tick box: Let phones on this Wi-Fi connect."><figcaption>Phones on this Wi-Fi, optional.</figcaption></figure></li>
+    <li><b>Backups.</b> Choose a folder for automatic copies: see <a href="/site/backups.html">Backups</a>. Worth doing now.
+      <figure class="shot"><img src="/site/img/setup-backup.webp" width="600" height="470" loading="lazy" alt="The setup's backup step, with a box for the backup folder."><figcaption>Backups.</figcaption></figure></li>
+    <li><b>Done.</b> The last screen lists where each choice can be changed later (Settings, Admin → System or Organization) and, for a store, how to give staff their own logins. Then a two-minute tour of how Grimoire works starts.
+      <figure class="shot"><img src="/site/img/setup-done.webp" width="600" height="470" loading="lazy" alt="The setup's last screen, listing what was set up and where to change it later."><figcaption>The last screen.</figcaption></figure></li>
+  </ol>
+  <div class="s-note"><p>Skip any step, or the whole setup. It only shows once, but every choice lives in <b>Settings</b>, <b>Admin → System</b> or <b>Organization</b> afterwards.</p></div>
+  <div class="s-pager">
+    <a href="/site/install.html">&larr; Install</a>
+    <a href="/site/moving.html">Moving from the website &rarr;</a>
+  </div>
+</main>
+<footer class="s-foot">
+  <div class="s-foot-in">
+    <p>Questions, bugs and ideas are welcome as <a href="https://github.com/angerer51/grimoire-source/issues" rel="noopener noreferrer">issues on GitHub</a>. Changes to the code from outside aren't accepted.</p>
+    <p>Free to run and change for yourself or your store; you can't offer it to others as a hosted service (Elastic License 2.0). Code: <a href="https://github.com/angerer51/grimoire-source" rel="noopener noreferrer">github.com/angerer51/grimoire-source</a>.</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Connect Mana Pool · Grimoire</title>
+<meta name="description" content="Connect your Mana Pool seller account to Grimoire on your own computer with an access token.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='2' fill='%23151617'/><rect x='8' y='5' width='17' height='22' rx='1.5' fill='%231d1e21' stroke='%23f26b1d' stroke-width='2'/><path d='M18.6 11.4l3.4 4.6-3.4 4.6-3.4-4.6z' fill='%23f26b1d'/></svg>">
+<meta name="theme-color" content="#151617">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/site/site.css">
+</head>
+<body class="landing site">
+<!-- #550: the public resource site. Static HTML, no scripts. Hosted server only
+     (404 on a desktop copy), never in the app's service worker. The video slots
+     (the video: markers) are filled by tools/build-site.js from
+     videos.json: edit that file and run the tool, not these pages. -->
+<header class="s-top">
+  <div class="s-top-in">
+    <a class="brand" href="/site/">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="9" y="5" width="18" height="22" rx="1" fill="#d9d7cf"/>
+      <rect x="5.5" y="4" width="19" height="24" rx="1.5" fill="#1d1e21" stroke="#f26b1d" stroke-width="1.5"/>
+      <path d="M10.2 4.9v22.2" stroke="#f26b1d" stroke-width="1.2" opacity=".75"/>
+      <path d="M17.4 11.2 20.8 16l-3.4 4.8L14 16z" fill="#f26b1d"/>
+    </svg>
+    Grimoire
+    </a>
+    <nav aria-label="Guides">
+      <ul class="s-nav">
+      <li><a href="/site/">Home</a></li>
+      <li><a href="/site/install.html">Install</a></li>
+      <li><a href="/site/first-setup.html">First-time setup</a></li>
+      <li><a href="/site/moving.html">Moving from the website</a></li>
+      <li><a href="/site/mana-pool.html" aria-current="page">Mana Pool</a></li>
+      <li><a href="/site/phones.html">Phones</a></li>
+      <li><a href="/site/backups.html">Backups</a></li>
+      <li><a href="/site/updating.html">Updating</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main class="s-main">
+  <h1>Connect Mana Pool</h1>
+  <p class="s-lead">Grimoire on your computer talks to Mana Pool straight from there, with your own access token. The token stays on your computer and is only ever sent to Mana Pool.</p>
+  <!--video:mana-pool--><!--/video-->
+  <ol class="s-steps">
+    <li>Get an <b>access token</b> from your Mana Pool seller account.</li>
+    <li>In Grimoire open <b>Settings → Integrations</b>.</li>
+    <li>Enter the email you sign in to Mana Pool with and paste the token.</li>
+    <li>Press <b>Save Mana Pool</b>, then <b>Test Mana Pool</b> to check it works.
+      <figure class="shot"><img src="/site/img/settings-integrations.webp" width="988" height="700" loading="lazy" alt="Grimoire's Settings, Integrations tab: Mana Pool not connected, with boxes for the Mana Pool email and the access token and the buttons Save Mana Pool and Test Mana Pool."><figcaption>Settings → Integrations.</figcaption></figure></li>
+  </ol>
+  <p>The token keeps working until you change it or press <b>Disconnect and erase</b>, which deletes it from Grimoire. It still works on Mana Pool until you delete it there, in your Mana Pool seller account.</p>
+  <p>Below the token, <b>Mana Pool activity</b> lists every call Grimoire made to Mana Pool with your connection, and what page started it.</p>
+  <div class="s-note"><p>Moving from the website? The Mana Pool connection isn't in the move file, so do this again on your computer.</p></div>
+  <div class="s-pager">
+    <a href="/site/moving.html">&larr; Moving from the website</a>
+    <a href="/site/phones.html">Phones &rarr;</a>
+  </div>
+</main>
+<footer class="s-foot">
+  <div class="s-foot-in">
+    <p>Questions, bugs and ideas are welcome as <a href="https://github.com/angerer51/grimoire-source/issues" rel="noopener noreferrer">issues on GitHub</a>. Changes to the code from outside aren't accepted.</p>
+    <p>Free to run and change for yourself or your store; you can't offer it to others as a hosted service (Elastic License 2.0). Code: <a href="https://github.com/angerer51/grimoire-source" rel="noopener noreferrer">github.com/angerer51/grimoire-source</a>.</p>
+  </div>
+</footer>
+</body>
+</html>

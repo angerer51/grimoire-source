@@ -818,12 +818,16 @@
     page.href = (d.latest && d.latest.page) || d.page;
     const when = iso => iso ? new Date(iso).toLocaleString() : "";
     if (inst && inst.phase === "failed") UI.setStatus("updatesStatus", "The update didn't go through: " + inst.error + ".", "err");
+    else if (inst && inst.phase === "closed" && d.available) UI.setStatus("updatesStatus", "The setup closed without updating, so you're still on version " + d.current + ". Press Update to try again.", "");
     else if (d.checking) UI.setStatus("updatesStatus", "Checking…", "work");
     else if (!d.on) UI.setStatus("updatesStatus", "Update checks are off: Grimoire doesn't contact GitHub.", "");
     else if (d.error) UI.setStatus("updatesStatus", "Last check failed: " + d.error + ". It tries again tomorrow.", "err");
     else if (d.checkedAt) UI.setStatus("updatesStatus", "Last checked " + when(d.checkedAt) + "." + (d.available ? "" : " You have the newest version, " + d.current + "."), "ok");
     else UI.setStatus("updatesStatus", "Not checked yet: Grimoire checks a minute after it starts, then once a day.", "");
+    // While the setup is open, a slower look: if it closes without updating,
+    // Update comes back (#561).
     if (busy || d.checking) updatesPoll = setTimeout(loadUpdates, 1000);
+    else if (inst && inst.phase === "started") updatesPoll = setTimeout(loadUpdates, 3000);
   }
   async function loadUpdates() {
     try { renderUpdates(await G.api("/api/admin/desktop/updates")); }
