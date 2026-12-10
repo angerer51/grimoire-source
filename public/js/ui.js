@@ -4231,11 +4231,11 @@ window.UI = (function () {
 
      Adding one is one entry in WHATS_NEW, newest last:
        id        lowercase letters, digits and dashes, at most 32 (never reuse one)
-       released  the day it ships ("YYYY-MM-DD"). An account made more than
-                 WHATS_NEW_GRACE_DAYS after that never gets it, so a new account
-                 straight off the welcome tour isn't shown old news, and a
-                 release that slips by days or weeks still reaches everyone
-                 who had an account before it (owner, on #455: 30 days).
+       released  the day it ships ("YYYY-MM-DD"), the real ship day. An
+                 account made on or after it never gets it (#562: a new or
+                 moved-in account isn't shown old news; a mover keeps the
+                 createdAt from their file). A release that slips past the date
+                 misses only accounts made in between, so move the date.
        audience  a WHATS_NEW_AUDIENCE key
        title, summary (one sentence, for the Help list)
        hosted    optional: true for a tutorial about something only the hosted
@@ -4378,15 +4378,13 @@ window.UI = (function () {
     }
     return out.slice(-WHATS_NEW_MAX);
   }
-  /* The tutorials in `list` not finished yet (`done`) for an account made no
-     more than WHATS_NEW_GRACE_DAYS after each was released (no or a bad
-     createdAt counts as an old account). */
-  const WHATS_NEW_GRACE_DAYS = 30;
+  /* The tutorials in `list` not finished yet (`done`) for an account made before
+     each one's released day (no or a bad createdAt counts as an old account). */
   function whatsNewDue(list, done, createdAt) {
     const fin = new Set(whatsNewClean(done));
     const made = Date.parse(createdAt);
-    const cutoff = t => Date.parse(t.released + "T00:00:00Z") + WHATS_NEW_GRACE_DAYS * 86400000;
-    return list.filter(t => !fin.has(t.id) && !(made > cutoff(t)));
+    const cutoff = t => Date.parse(t.released + "T00:00:00Z");
+    return list.filter(t => !fin.has(t.id) && !(made >= cutoff(t)));
   }
   function whatsNewModal() {
     let el = $("whatsNewModal");

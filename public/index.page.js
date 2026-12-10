@@ -591,6 +591,7 @@
   }
 
   async function loadTicketInfo() {
+    if (G.desktop) return;   // #562: no support tickets on desktop Grimoire (the route 404s)
     try {
       const mineRes = await G.api("/api/tickets");
       const open = mineRes.tickets.filter(t => t.status === "open" || t.status === "in-progress");

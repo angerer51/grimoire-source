@@ -111,15 +111,13 @@ test("#455: once done it never shows again, and a later account never gets it", 
   assert.equal(done.asked, false, "nothing due: no extra request either");
   const personalDone = await open({ settings: { whatsNewDone: ["older-one", ID] } });
   assert.equal(personalDone.shown, false);
-  // 30 days' grace after the release day (owner, on #455): a slipped release still reaches everyone.
-  const sameDay = await open({ createdAt: "2026-11-12T15:00:00Z" });
-  assert.equal(sameDay.shown, true, "an account made the day it shipped still gets it");
-  const inside = await open({ createdAt: "2026-12-11T23:00:00Z" });
-  assert.equal(inside.shown, true, "29 days after: inside the window");
-  const edge = await open({ createdAt: "2026-12-12T00:00:00Z" });
-  assert.equal(edge.shown, true, "exactly 30 days after: still inside");
-  const later = await open({ createdAt: "2026-12-12T00:00:01Z" });
-  assert.equal(later.shown, false, "more than 30 days after it shipped (a new account straight off the welcome tour): not shown");
+  // #562: an account made on or after the release day never gets it (no grace window).
+  const before = await open({ createdAt: "2026-11-11T23:59:59Z" });
+  assert.equal(before.shown, true, "made the day before it shipped: gets it");
+  const sameDay = await open({ createdAt: "2026-11-12T00:00:00Z" });
+  assert.equal(sameDay.shown, false, "made on the release day: not shown");
+  const later = await open({ createdAt: "2026-11-13T00:00:00Z" });
+  assert.equal(later.shown, false, "made after it shipped (a new or moved-in account): not shown");
   const noDate = await open({ createdAt: null });
   assert.equal(noDate.shown, true, "an account with no creation date counts as an old one");
 });
@@ -158,8 +156,8 @@ test("#455: due() and clean() rules", async () => {
   const list = [{ id: "a", released: "2026-11-01" }, { id: "b", released: "2026-12-01" }];
   assert.deepEqual(W.due(list, [], "2026-10-01T00:00:00Z").map(t => t.id), ["a", "b"]);
   assert.deepEqual(W.due(list, ["a"], "2026-10-01T00:00:00Z").map(t => t.id), ["b"]);
-  assert.deepEqual(W.due(list, [], "2026-11-05T00:00:00Z").map(t => t.id), ["a", "b"], "a few days after a shipped: still inside its 30 days");
-  assert.deepEqual(W.due(list, [], "2026-12-05T00:00:00Z").map(t => t.id), ["b"], "34 days after a: only b");
+  assert.deepEqual(W.due(list, [], "2026-11-05T00:00:00Z").map(t => t.id), ["b"], "a few days after a shipped: no grace, only b");
+  assert.deepEqual(W.due(list, [], "2026-12-05T00:00:00Z").map(t => t.id), [], "after both: none");
   assert.deepEqual(W.due(list, "junk", undefined).map(t => t.id), ["a", "b"]);
   assert.deepEqual(Array.from(W.clean(["a", "a", "B", "<x>", 5, "x".repeat(33), "ok-1"])), ["a", "ok-1"]);
 });
