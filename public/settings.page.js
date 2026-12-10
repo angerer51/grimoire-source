@@ -409,6 +409,23 @@
     }
   }
 
+  /* #523: a newer version (or one the data feed needs) is out. The update
+     itself is under Admin -> System; this only says so, for administrators. */
+  async function showUpdateNote() {
+    if (!G.desktop || !G.isAdmin) return;
+    let d;
+    try { d = await G.api("/api/admin/desktop/updates"); } catch (e) { return; }
+    if (!d.available && !d.needed) return;
+    $("updateTitle").textContent = d.available ? "Version " + d.latest.version + " is available" : "Update needed";
+    $("updateText").textContent = d.needed
+      ? "The data feed has moved to a newer format that this version can't read, so card data and prices stay as they are until you update."
+      : "You have version " + d.current + ". Updating keeps all your data.";
+    $("updateNote").classList.toggle("bad", !!d.needed);
+    $("updateNote").classList.toggle("warn", !d.needed);
+    $("updateGo").onclick = () => { location.href = "/admin.html#tab=system"; };
+    $("updateNote").hidden = false;
+  }
+
   function wireBackup() {
     if (!G.desktop || !G.isAdmin) { $("tabBackup").hidden = true; return; }
     $("bkSave").onclick = async () => {
@@ -1423,6 +1440,7 @@
     wireMoveOut();
     wireMoveIn();
     wireBackup();
+    showUpdateNote();
     $("pwSave").onclick = changePassword;
     $("signOutAll").onclick = async () => {
       const ok = await UI.confirmDialog("Sign out of every device, including this one?", { title: "Sign out everywhere?" });

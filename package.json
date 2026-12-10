@@ -1,6 +1,6 @@
 {
   "name": "grimoire",
-  "version": "2026.12.09-04",
+  "version": "2026.12.09-05",
   "private": true,
   "description": "Grimoire - self-hosted Magic: The Gathering card inventory, warehouse and price history",
   "license": "UNLICENSED",

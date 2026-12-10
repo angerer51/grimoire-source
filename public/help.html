@@ -658,6 +658,14 @@
       <p>The desktop version gets its card data, prices, price history and Mana Pool sales counts (for <b>Selling fast</b>) from grimoire-tracker.com, once a day. The data only comes to you: Grimoire sends nothing about you or your shop, no account, no ID and no list of your cards, only the download itself. Like any website, the server sees your internet address, and only to stop anyone downloading too often. When nothing has changed since the day before, almost nothing is downloaded. Card pictures still load from Scryfall.</p>
       <p>To turn it off, untick <b>Get card data and prices from Grimoire's data feed</b> under <b>Admin → System</b>. Grimoire then stops contacting grimoire-tracker.com and gets card data straight from Scryfall instead. Its price history then holds only Scryfall's TCGplayer prices, from that day on, and <b>Selling fast</b> stops updating. Tick it again to go back.</p>
       <p>If Grimoire says the data feed has moved to a newer format, update Grimoire: until then card data and prices stay as they were.</p>
+      <h3 id="desktop-updates">Updates (Grimoire on your own computer)</h3>
+      <p>Once a day the desktop version asks GitHub, where Grimoire's code is published, whether a newer version is out. That question is all it sends: no account, no ID, nothing about you, your shop or how you use Grimoire (like any website, GitHub sees your internet address). When there is one, <b>Admin → System → Updates</b> says <b>Version … is available</b>, and administrators see it at the top of <b>Settings</b> too. If the <a href="#desktop-feed">data feed</a> needs a newer version, it says <b>Update needed</b> and looks for one again within the hour.</p>
+      <ol>
+        <li>Press <b>Update to …</b> under <b>Admin → System → Updates</b>. Grimoire downloads the new version's setup and checks it against the checksum published with it. If they don't match, nothing is run.</li>
+        <li>The Grimoire setup opens. Press <b>Update</b> there. Grimoire saves your work and closes, and the setup puts the new version in. Your data, settings and logins stay exactly as they are.</li>
+        <li>Leave <b>Open Grimoire now</b> ticked and press <b>Finish</b>. Settings shows the new version number.</li>
+      </ol>
+      <p>A copy of Grimoire run without the Windows setup (with Node, on a Mac or Linux) shows a link to the new version's release page instead. <b>Check now</b> asks straight away. To stop the checks, untick <b>Check for new versions of Grimoire</b>: Grimoire then doesn't contact GitHub at all, and you can still download a new version yourself from the release page.</p>
       <h3 id="desktop-recovery">Forgot your password? (Grimoire on your own computer)</h3>
       <p>The desktop version sends no email, so there's no reset link. Instead:</p>
       <ul class="deflist">
@@ -922,6 +930,12 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.09-05</span><span class="ce-date">Dec 9, 2026</span></div>
+      <ul>
+        <li>New: Grimoire on your own computer checks once a day whether a newer version is out, sending nothing about you or your shop. <b>Admin → System → Updates</b> then offers <b>Update to …</b>: it downloads the new version, checks it, and the setup puts it in while your data stays as it is. Administrators see the news at the top of <b>Settings</b> too, and one switch turns the checks off.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.09-04</span><span class="ce-date">Dec 9, 2026</span></div>
       <ul>

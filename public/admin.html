@@ -286,6 +286,28 @@
       <div id="feedStatus" class="status"></div>
     </div>
 
+    <!-- Desktop Grimoire only (#523): a newer version from the public repo's releases. -->
+    <div class="grp" id="updatesGroup" hidden>
+      <div class="sec-head"><h3>Updates</h3></div>
+      <div class="hint" style="margin-top:0">Once a day Grimoire asks GitHub whether a newer version is out. It sends nothing
+        about you or your shop: no account, no ID, no usage, only the question itself. Updating keeps all your data.
+        <a href="/help.html#desktop-updates">More in Help</a></div>
+      <label class="row" style="margin-top:8px"><input type="checkbox" id="updatesOn"> Check for new versions of Grimoire</label>
+      <div class="callout warn" id="updateNote" style="margin-top:12px" hidden>
+        <span class="cico"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#triangle-alert></use></svg></span>
+        <div class="cbody"><h3 id="updateTitle"></h3><span id="updateText"></span>
+          <div class="form-row" style="margin-top:8px">
+            <button id="updateGo" class="gold" hidden><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#download></use></svg> <span id="updateGoLabel">Update</span></button>
+            <a id="updatePage" href="#" target="_blank" rel="noopener noreferrer" hidden>Release page <svg class=ic aria-hidden=true><use href=/icons/sprite.svg#external-link></use></svg></a>
+          </div>
+        </div>
+      </div>
+      <div class="form-row" style="margin-top:8px">
+        <button id="updatesCheck" class="small"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#refresh-cw></use></svg> Check now</button>
+      </div>
+      <div id="updatesStatus" class="status"></div>
+    </div>
+
     <div class="grp">
     <div class="sec-head"><h3>Background jobs</h3></div>
     <div class="form-row">

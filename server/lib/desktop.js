@@ -25,6 +25,10 @@ const on = () => mode === "desktop";
 /* The owner's server, which keeps serving the data feed (#520) whatever
    becomes of the hosted app (#545). */
 const FEED_URL = "https://grimoire-tracker.com/feed/";
+/* Where a desktop copy looks for a newer version (#523): the public copy of
+   the code (#516), whose releases carry the Windows setup. */
+const UPDATE_API = "https://api.github.com";
+const UPDATE_REPO = "angerer51/grimoire-source";
 /* config.mode as loaded: "desktop", else hosted. */
 const isDesktopConfig = raw => !!(raw && String(raw.mode || "").toLowerCase() === "desktop");
 
@@ -61,6 +65,8 @@ function defaults() {
     // (~222 MB a day), not the seller's own account: off either way.
     prices: { mtgjsonHourLocal: 9, mtgjsonMinuteLocal: 30, mpSalesHourLocal: null, mpSalesTopupHours: null },
     feed: { publish: false, url: FEED_URL, pullHourLocal: 11 },
+    // Update checks (#523): the public repo's latest release, once a day.
+    updates: { api: UPDATE_API, repo: UPDATE_REPO },
     digest: { hourLocal: null },
     announcements: { enabled: false },
     github: { syncMinutes: null },
@@ -123,6 +129,9 @@ const urlOf = input => (typeof input === "string" ? input
 let feedOff = false;
 let feedHost = "";
 function setFeedEnabled(enabled) { feedOff = !enabled; }
+/* The update switch (#523): off, not even the release check goes out. */
+let updatesOff = false;
+function setUpdatesEnabled(enabled) { updatesOff = !enabled; }
 function guardFetch(cfg, log) {
   const allowed = allowedHosts(cfg);
   feedHost = hostOf(((cfg || {}).feed || {}).url || "");
@@ -130,9 +139,12 @@ function guardFetch(cfg, log) {
   if (typeof real !== "function" || real.__desktopGuard) return allowed;
   const warned = new Set();
   const guarded = function (input, init) {
-    const host = hostOf(urlOf(input));
+    const url = urlOf(input);
+    const host = hostOf(url);
     const switchedOff = feedOff && host && host === feedHost && !LOOPBACK.includes(host);
-    if (!allowed.has(host) || switchedOff) {
+    // GitHub is off the host list: only the update check's own addresses pass.
+    const update = !updatesOff && !allowed.has(host) && updateUrlAllowed(cfg, url);
+    if ((!allowed.has(host) && !update) || switchedOff) {
       if (!warned.has(host)) { warned.add(host); if (log) log("[outbound] blocked " + (host || "an unreadable address") + " (not on the desktop allowlist)"); }
       return Promise.reject(Object.assign(new Error("Desktop Grimoire doesn't connect to " + (host || "that address") + "."),
         { status: 501, blockedHost: host }));
@@ -142,6 +154,32 @@ function guardFetch(cfg, log) {
   guarded.__desktopGuard = true;
   globalThis.fetch = guarded;
   return allowed;
+}
+
+/* ------------------------------ update checks (#523) ------------------------------ */
+/* GitHub stays off the host allowlist (ticket sync must never reach it). The
+   update check passes by exact address instead: the latest release of the
+   public repo, its assets by number (the setup and its checksum), and the
+   hosts GitHub sends an asset download on to. Nothing else at api.github.com. */
+const UPDATE_DOWNLOAD_HOSTS = ["release-assets.githubusercontent.com", "objects.githubusercontent.com"];
+function updateUrls(cfg) {
+  const u = (cfg && cfg.updates) || {};
+  const api = String(u.api || UPDATE_API).replace(/\/+$/, "");
+  const repo = String(u.repo || UPDATE_REPO);
+  const base = api + "/repos/" + repo + "/releases/";
+  return { latest: base + "latest", assets: base + "assets/", page: "https://github.com/" + repo + "/releases" };
+}
+function updateUrlAllowed(cfg, url) {
+  let u;
+  try { u = new URL(String(url)); } catch (e) { return false; }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol === "https:" && UPDATE_DOWNLOAD_HOSTS.includes(host)) return true;   // a signed, one-off asset address
+  const urls = updateUrls(cfg);
+  // A stand-in GitHub on this PC (tests): its own redirects stay on this PC.
+  if (LOOPBACK.includes(hostOf(urls.latest)) && LOOPBACK.includes(host)) return true;
+  if (u.protocol !== "https:" || u.search || u.hash || u.username || u.password) return false;
+  const plain = u.origin + u.pathname;
+  return plain === urls.latest || (plain.startsWith(urls.assets) && /^\d+$/.test(plain.slice(urls.assets.length)));
 }
 
 /* ------------------------------ on the PC itself ------------------------------ */
@@ -165,6 +203,7 @@ async function readSettings(store) {
   return {
     lan: !!(s && s.lan),
     feed: !(s && s.feed === false),          // the data feed (#520): on unless switched off
+    updates: !(s && s.updates === false),    // update checks (#523): on unless switched off
     changedAt: (s && s.changedAt) || null, changedBy: (s && s.changedBy) || null,
     setup: (s && s.setup && typeof s.setup === "object") ? s.setup : null   // first-time setup (#547), below
   };
@@ -217,6 +256,7 @@ function lanAddresses(ifaces) {
 
 module.exports = {
   init, on, isDesktopConfig, defaults, hostedOnly, allowedHosts, guardFetch, hostOf, setFeedEnabled,
+  setUpdatesEnabled, updateUrls, updateUrlAllowed, UPDATE_DOWNLOAD_HOSTS,
   readSettings, writeSettings, setupPending, beginSetup, endSetup, listenHost, lanAddresses, isLocalRequest,
   SCRYFALL_HOSTS, FEED_URL, SETTINGS_FILE
 };

@@ -59,6 +59,7 @@ const supervisor = require("./lib/supervisor");
 const resetMailLib = require("./lib/resetMail");
 const desktop = require("./lib/desktop");
 const feed = require("./lib/feed");
+const updates = require("./lib/updates");
 const move = require("./lib/move");
 const backup = require("./lib/backup");
 
@@ -70,7 +71,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.09-04";
+const VERSION = "2026.12.09-05";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -1959,6 +1960,36 @@ route("POST", "/api/admin/desktop/feed", async ({ req, res, user }) => {
     (body.on ? feed.pull({}) : cards.refreshBulk({})).catch(e => log("data feed switch: update failed: " + e.message));
   }
   httpu.sendJson(res, 200, desktopFeed());
+}, { admin: true, desktop: true });
+
+/* Desktop mode (#523): update checks. The switch (desktop.json "updates"),
+   the state of the last check, Check now, and Update: download the latest
+   release's setup, check it against the release's checksum and start it on
+   this install. server/lib/updates.js; docs/flows/desktop-update.dot. */
+route("GET", "/api/admin/desktop/updates", async ({ res }) => {
+  httpu.sendJson(res, 200, updates.status());
+}, { admin: true, desktop: true });
+
+route("POST", "/api/admin/desktop/updates", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 1024);
+  if (typeof body.on !== "boolean") { httpu.sendError(res, 400, "Say whether to check for updates (on: true or false)."); return; }
+  const cur = await desktop.readSettings(store);
+  if (cur.updates !== body.on) {
+    await desktop.writeSettings(store, { updates: body.on, changedBy: user.username });
+    log("desktop mode: update checks turned " + (body.on ? "on" : "off") + " by " + user.username);
+  }
+  updates.setEnabled(body.on);
+  httpu.sendJson(res, 200, updates.status());
+}, { admin: true, desktop: true });
+
+route("POST", "/api/admin/desktop/updates/check", async ({ res }) => {
+  try { httpu.sendJson(res, 200, await updates.check()); }
+  catch (e) { httpu.sendError(res, e.status || 500, e.message); }
+}, { admin: true, desktop: true });
+
+route("POST", "/api/admin/desktop/updates/install", async ({ res, user }) => {
+  try { httpu.sendJson(res, 202, updates.startInstall(user.username)); }
+  catch (e) { httpu.sendError(res, e.status || 500, e.message); }
 }, { admin: true, desktop: true });
 
 route("POST", "/api/admin/restart/cancel", async ({ res, user }) => {
@@ -4519,13 +4550,16 @@ async function main() {
     CFG.host = want;
     const allowed = desktop.guardFetch(CFG, log);
     log("desktop mode: " + (ds.lan ? "phones on this Wi-Fi can connect" : "this PC only") +
-      "; outbound allowed to " + [...allowed].join(", "));
+      "; outbound allowed to " + [...allowed].join(", ") +
+      " (and, while update checks are on, " + desktop.updateUrls(CFG).latest + " and its release's downloads only, #523)");
   }
 
   prices.init(CFG, { log: tagLog("prices") });
   mpSales.init(CFG, { log: tagLog("mpSales") });
   // Before cards.init: a desktop copy's first card download comes from the feed (#520).
   await feed.init(CFG, { log: tagLog("feed") });
+  // #523: desktop only; a refused feed manifest (newer schema) makes the update check due at once.
+  await updates.init(CFG, { log: tagLog("updates"), version: VERSION, needsUpdate: () => !!feed.status().needsUpdate });
   await mtgjson.init(CFG, { log: tagLog("mtgjson") });
   auditStore.init(CFG);
   digest.init({ store, prices, audit: auditStore, mailer, cards, orgs, cfg: CFG, log: tagLog("digest") });

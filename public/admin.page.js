@@ -768,6 +768,97 @@
     box.disabled = false;
   }
 
+  /* ============================== Updates (desktop, #523) ==============================
+     Once a day the server asks GitHub for the public repo's latest release.
+     Update downloads its setup, checks it against the release's checksum and
+     opens it; the setup closes Grimoire (pages save) and keeps the data. */
+  let updatesPoll = null;
+  const mbOf = n => (Number(n || 0) / 1048576).toFixed(1);
+  function renderUpdates(d) {
+    clearTimeout(updatesPoll);
+    $("updatesOn").checked = !!d.on;
+    $("updatesCheck").disabled = !d.on || !!d.checking;
+    const inst = d.install;
+    const busy = inst && ["downloading", "checking", "starting"].includes(inst.phase);
+    const note = $("updateNote"), go = $("updateGo"), page = $("updatePage");
+    const v = d.latest ? d.latest.version : "";
+    let title = "", text = "", showGo = false, showPage = false;
+    if (busy) {
+      title = "Updating to version " + inst.version;
+      text = inst.phase === "downloading" ? "Downloading the new version: " + mbOf(inst.got) + " of " + mbOf(inst.total) + " MB…"
+        : inst.phase === "checking" ? "Checking the download against the release's checksum…" : "Opening the setup…";
+    } else if (inst && inst.phase === "started") {
+      title = "The Grimoire setup is open";
+      text = "Press Update in the setup window. Grimoire saves your work and closes, the setup puts version " + inst.version +
+        " in, and your data stays as it is. Then leave Open Grimoire now ticked and press Finish.";
+    } else if (d.available) {
+      title = (d.needed ? "Update needed: version " : "Version ") + v + " is available";
+      text = (d.needed ? "The data feed has moved to a newer format that this version can't read, so card data and prices stay as they are until you update. "
+        : "You have version " + d.current + ". ") +
+        (d.canInstall ? "Updating keeps all your data." : "This copy wasn't installed with the Windows setup, so get the new version from its release page.");
+      showGo = d.canInstall && d.latest.setup;
+      showPage = !showGo;
+      if (d.canInstall && !d.latest.setup) text = "Its Windows setup isn't up yet. Check again in a little while.";
+    } else if (d.needed) {
+      title = "Update needed";
+      text = "The data feed has moved to a newer format that this version can't read, so card data and prices stay as they are until you update. " +
+        (d.on ? "No newer version is out yet: Grimoire keeps checking." : "Turn on update checks above, or look on the release page.");
+      showPage = !d.on;
+    }
+    note.hidden = !title;
+    const bad = !!d.needed && !busy && !(inst && inst.phase === "started");
+    note.classList.toggle("bad", bad);
+    note.classList.toggle("warn", !bad);
+    $("updateTitle").textContent = title;
+    $("updateText").textContent = text;
+    go.hidden = !showGo;
+    go.disabled = false;
+    $("updateGoLabel").textContent = "Update to " + v;
+    page.hidden = !showPage;
+    page.href = (d.latest && d.latest.page) || d.page;
+    const when = iso => iso ? new Date(iso).toLocaleString() : "";
+    if (inst && inst.phase === "failed") UI.setStatus("updatesStatus", "The update didn't go through: " + inst.error + ".", "err");
+    else if (d.checking) UI.setStatus("updatesStatus", "Checking…", "work");
+    else if (!d.on) UI.setStatus("updatesStatus", "Update checks are off: Grimoire doesn't contact GitHub.", "");
+    else if (d.error) UI.setStatus("updatesStatus", "Last check failed: " + d.error + ". It tries again tomorrow.", "err");
+    else if (d.checkedAt) UI.setStatus("updatesStatus", "Last checked " + when(d.checkedAt) + "." + (d.available ? "" : " You have the newest version, " + d.current + "."), "ok");
+    else UI.setStatus("updatesStatus", "Not checked yet: Grimoire checks a minute after it starts, then once a day.", "");
+    if (busy || d.checking) updatesPoll = setTimeout(loadUpdates, 1000);
+  }
+  async function loadUpdates() {
+    try { renderUpdates(await G.api("/api/admin/desktop/updates")); }
+    catch (e) { UI.setStatus("updatesStatus", e.message, "err"); }
+  }
+  async function switchUpdates() {
+    const box = $("updatesOn");
+    const on = box.checked;
+    const ok = await UI.confirmDialog(on
+      ? "Once a day Grimoire asks GitHub whether a newer version is out. Nothing about you or your shop is sent."
+      : "Grimoire stops asking GitHub for new versions, so you won't hear about updates, including one the data feed needs. You can still download a new version yourself.",
+      { title: on ? "Check for updates?" : "Turn update checks off?", okLabel: on ? "Check for updates" : "Turn them off" });
+    if (!ok) { box.checked = !on; return; }
+    box.disabled = true;
+    try { renderUpdates(await G.api("/api/admin/desktop/updates", { method: "POST", body: { on } })); }
+    catch (e) { box.checked = !on; UI.setStatus("updatesStatus", e.message, "err"); }
+    box.disabled = false;
+  }
+  async function checkUpdates() {
+    $("updatesCheck").disabled = true;
+    UI.setStatus("updatesStatus", "Checking…", "work");
+    try { renderUpdates(await G.api("/api/admin/desktop/updates/check", { method: "POST", body: {} })); }
+    catch (e) { UI.setStatus("updatesStatus", e.message, "err"); $("updatesCheck").disabled = false; }
+  }
+  async function startUpdate() {
+    const v = $("updateGoLabel").textContent.replace(/^Update to /, "");
+    const ok = await UI.confirmDialog("Grimoire downloads version " + v + " from GitHub, checks it against the release's checksum and opens its setup. " +
+      "When you press Update there, Grimoire saves your work and closes for a minute while the new version goes in. Your data stays as it is.",
+      { title: "Update to version " + v + "?", okLabel: "Download and update" });
+    if (!ok) return;
+    $("updateGo").disabled = true;
+    try { renderUpdates(await G.api("/api/admin/desktop/updates/install", { method: "POST", body: {} })); }
+    catch (e) { UI.setStatus("updatesStatus", e.message, "err"); $("updateGo").disabled = false; }
+  }
+
   async function loadRestartStatus() {
     let m;
     try { m = await G.api("/api/meta"); } catch (e) { return; }
@@ -828,6 +919,12 @@
         $("feedGroup").hidden = false;
         $("feedOn").onchange = switchFeed;
         loadFeed();
+        // #523: update checks, and Update when a newer version is out.
+        $("updatesGroup").hidden = false;
+        $("updatesOn").onchange = switchUpdates;
+        $("updatesCheck").onclick = checkUpdates;
+        $("updateGo").onclick = startUpdate;
+        loadUpdates();
       } else {
         loadEmailConfig();
         loadGithubConfig();
