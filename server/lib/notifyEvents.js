@@ -424,6 +424,8 @@ async function canOpen(user, scope) {
       const inv = await invAccess(user, scope.key);
       return inv.ok && await sharesWith(scope.friend, user, "full", { personal: true }) ? inv : { ok: false };
     }
+    // #567: something only that account's own (its packing slip settings).
+    case "self": return { ok: user.id === scope.id };
     default: return { ok: false };
   }
 }

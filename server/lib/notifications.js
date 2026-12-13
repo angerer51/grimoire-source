@@ -52,7 +52,9 @@ const GROUPS = [
   { id: "kiosk", label: "An order sent from the store's kiosk" },
   { id: "watch", label: "Watch-list price targets hit" },
   { id: "watchFast", label: "A card on your watch list starts selling fast" },
-  { id: "friendHas", label: "A friend has a card on your watch list" }
+  { id: "friendHas", label: "A friend has a card on your watch list" },
+  // #567: listed in Settings only on desktop Grimoire, the only place it happens.
+  { id: "slips", label: "Packing slips didn't print", desktopOnly: true }
 ];
 
 /* Every kind: its Settings group and its sprite icon. */
@@ -71,7 +73,8 @@ const KINDS = {
   "kiosk-order": { group: "kiosk", icon: "receipt" },
   "price-alert": { group: "watch", icon: "target" },
   "watch-fast": { group: "watchFast", icon: "trending-up" },
-  "friend-has": { group: "friendHas", icon: "star" }
+  "friend-has": { group: "friendHas", icon: "star" },
+  "slip-print-failed": { group: "slips", icon: "printer" }
 };
 
 /* Same-origin relative paths only: "/page.html", optional query and hash,
@@ -263,7 +266,8 @@ async function markAllRead(userId) {
 async function settings(userId) {
   const prefs = await store.readPrefs(userId);
   const off = prefs && prefs.notify && Array.isArray(prefs.notify.off) ? prefs.notify.off : [];
-  return GROUPS.map(g => ({ id: g.id, label: g.label, on: !off.includes(g.id) }));
+  const onDesktop = require("./desktop").on();
+  return GROUPS.filter(g => !g.desktopOnly || onDesktop).map(g => ({ id: g.id, label: g.label, on: !off.includes(g.id) }));
 }
 async function setGroup(userId, groupId, on) {
   if (!GROUPS.some(g => g.id === groupId)) { const e = new Error("No such notification type."); e.status = 400; throw e; }

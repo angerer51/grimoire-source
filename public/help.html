@@ -339,6 +339,17 @@
       <div data-desktop-only hidden>
       <h3 id="selling-connect-desktop">Grimoire on your own computer</h3>
       <p>The desktop version of Grimoire talks to Mana Pool straight from your computer, with your own access token. Get an access token from your Mana Pool seller account, then in <b>Settings → Integrations</b> enter the email you sign in to Mana Pool with and the token, and press <b>Save Mana Pool</b>. <b>Test Mana Pool</b> checks it. The token stays on your computer, is only ever sent to Mana Pool, and keeps working until you change it or press <b>Disconnect and erase</b>, which deletes it from Grimoire. The token itself still works on Mana Pool until you delete it there, in your Mana Pool seller account.</p>
+      <h3 id="packing-slips">Packing slips printed by themselves</h3>
+      <p>Grimoire on your own computer can print a packing slip for every new Mana Pool order on the PC's printer, with no button to press. The administrator sets it up in <b>Settings → Integrations → Packing slips</b>:</p>
+      <ul class="deflist">
+        <li><b>Printer</b>: pick it from the PC's printers, then press <b>Print a test slip</b> (a made-up order) to check it prints on one side of one sheet.</li>
+        <li><b>Print at</b>: the time each day the slips print, 8 am to start with. Add up to two more times with <b>And at</b>.</li>
+        <li><b>Store name on the slip</b> and an optional <b>Return address</b>, printed top left.</li>
+        <li>Tick <b>Print slips for new orders by themselves</b> and press <b>Save packing slips</b>. Only orders placed from then on print by themselves.</li>
+      </ul>
+      <p>At each time, Grimoire fetches your orders from Mana Pool and prints one slip for every order that hasn't had one, oldest first. Orders that are cancelled, refunded or already shipped don't print. Each order prints by itself only once. If the PC or Grimoire was off at that time, the slips print when Grimoire next starts (Grimoire can start when you sign in to Windows). If the printer couldn't print, or Mana Pool couldn't be reached to get the newest orders, Grimoire says so on Settings and in your notifications (once a day), and tries again every half hour. If Grimoire was closed part way through, the rest print when it next starts.</p>
+      <p>The slip folds in thirds for a #10 window envelope: the buyer's address shows through the window. The top right has a QR code the buyer can scan to open the order on Mana Pool. The lower part lists what's in the envelope, with prices and what they paid. A long order carries on to a second sheet.</p>
+      <p>To print an order's slip again, or one from before you switched this on, open the order on <b>Order Fulfillment → Orders</b> and press <b>Reprint slip</b> or <b>Print slip</b>.</p>
       </div>
       <h3>Three pages, three jobs</h3>
       <ul class="deflist">
@@ -930,6 +941,13 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.13-01</span><span class="ce-date">Dec 13, 2026</span></div>
+      <ul>
+        <li>New: desktop Grimoire can print a <b>packing slip</b> for every new Mana Pool order on the PC's printer by itself, once a day at 8 am or at the times you pick, in <b>Settings → Integrations → Packing slips</b> (off until you switch it on). The slip fits a window envelope, has a QR code to the buyer's order on Mana Pool, and each order prints by itself only once.</li>
+        <li>New: <b>Print slip</b> and <b>Reprint slip</b> on an order in <b>Order Fulfillment → Orders</b> (desktop Grimoire).</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.09-07</span><span class="ce-date">Dec 9, 2026</span></div>
       <ul>

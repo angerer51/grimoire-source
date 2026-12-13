@@ -464,6 +464,14 @@ window.UI = (function () {
     banner.innerHTML = '<span id="restartBannerMsg"></span>';
     chromeSticky.appendChild(banner);
 
+    // #551: the hosted site's closing notice (shutdownBanner, from /api/meta).
+    const closing = document.createElement("div");
+    closing.id = "shutdownBanner";
+    closing.className = "shutdown-banner";
+    closing.setAttribute("role", "status");
+    closing.hidden = true;
+    chromeSticky.appendChild(closing);
+
     const loading = document.createElement("div");
     loading.id = "pageLoading";
     loading.className = "page-loading";
@@ -1183,6 +1191,33 @@ window.UI = (function () {
     const prefix = restartReason ? restartReason + " — " : "";
     restartBannerShow(prefix + (restartStop ? "⚠ Grimoire is closing in " : "⚠ This server will restart in ") + mm + ":" + ss + ". Your work is being saved now.");
   }
+  /* #551: the hosted site is closing (server/lib/shutdown.js). One strip in
+     the sticky chrome of every desk page, redrawn from each /api/meta poll so
+     the days count down. Not dismissable: every account has to act on it.
+     s: /api/meta's hostedShutdown, null when the site isn't closing. */
+  function shutdownBannerText(s) {
+    const day = s.label || s.date;
+    if (s.phase === "closed") return "Grimoire's website closed on " + day + ". Changes made here can't be saved any more.";
+    // The switch runs on the VPS clock: say the hour and zone, not just the
+    // day (shutdown.js CLOSES_AT), or a Pacific user is surprised at 9 pm.
+    const when = "at midnight Eastern time (US) as " + day + " begins";
+    if (s.daysLeft <= 1) return "Grimoire's website closes tonight, " + when + ". Today is the last day to download your data and move to desktop Grimoire.";
+    return "Grimoire's website closes " + when + ": " + s.daysLeft + " days left to download your data and move to desktop Grimoire.";
+  }
+  function shutdownBanner(s) {
+    const b = $("shutdownBanner");
+    if (!b) return;
+    if (!s || G.desktop) { b.hidden = true; return; }
+    const text = shutdownBannerText(s);
+    if (b.dataset.text === text && !b.hidden) return;
+    b.dataset.text = text;
+    const links = s.phase === "closed"
+      ? '<a href="/site/install.html">Download Grimoire</a>'
+      : '<a href="/settings.html#tab=data">Download your data</a><a href="/site/moving.html">How to move</a>';
+    b.innerHTML = "<span>" + icon("triangle-alert") + " " + esc(text) + "</span>" + links;
+    b.hidden = false;
+  }
+
   async function restartPoll() {
     let m;
     try { m = await fetch("/api/meta", { credentials: "same-origin" }).then(r => r.json()); }
@@ -1212,6 +1247,7 @@ window.UI = (function () {
       }
       versionShown = true;
     }
+    if (m) shutdownBanner(m.hostedShutdown);
     if (restartState === "down") {
       restartState = "idle";
       restartBannerShow("✓ Back online — saving, then reloading…");

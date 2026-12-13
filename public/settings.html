@@ -280,6 +280,31 @@
           </div>
         </div>
 
+        <!-- #567: desktop Grimoire, the administrator: a slip for each new Mana Pool order, printed by itself. -->
+        <div class="move-box" style="margin-top:10px" id="slipBox" data-desktop-only hidden>
+          <strong>Packing slips</strong>
+          <div class="hint" style="margin-top:4px">A packing slip for each new Mana Pool order, printed on this PC's printer by itself at the times you pick.
+            <a href="/help.html#packing-slips">More in Help</a></div>
+          <div id="slipNotice"></div>
+          <label class="row" style="margin-top:8px"><input type="checkbox" id="slipOn"> <span>Print slips for new orders by themselves</span></label>
+          <div class="row" style="margin-top:8px;align-items:flex-start">
+            <label style="flex:2">Printer <select id="slipPrinter"></select></label>
+            <label style="flex:1">Print at <select id="slipHour0"></select></label>
+            <label style="flex:1">And at <select id="slipHour1"></select></label>
+            <label style="flex:1">And at <select id="slipHour2"></select></label>
+          </div>
+          <div class="row" style="margin-top:8px;align-items:flex-start">
+            <label style="flex:1">Store name on the slip <input id="slipStore" maxlength="60" autocomplete="off"></label>
+            <label style="flex:1">Return address (optional) <textarea id="slipReturn" rows="3" maxlength="250" placeholder="Leave blank for none"></textarea></label>
+          </div>
+          <div class="form-row" style="margin-top:8px">
+            <button id="slipSave" class="small primary">Save packing slips</button>
+            <button id="slipTest" class="small ghost"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#printer></use></svg> Print a test slip</button>
+          </div>
+          <div class="hint" id="slipLast" style="margin-top:6px"></div>
+          <div id="slipStatus" class="status"></div>
+        </div>
+
         <div id="intStatus" class="status" style="margin-top:8px"></div>
       </section>
   </div>

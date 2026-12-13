@@ -2339,7 +2339,10 @@
             '<div class="modal-actions" style="margin-top:10px">' +
               '<button id="odPick" class="primary">Generate pick list</button>' +
               '<button id="odOpenMp">' + UI.icon("external-link") + " Open in Manapool</button>" +
+              // #567: desktop Grimoire, the administrator: the slip on this PC's printer.
+              '<button id="odSlip" data-desktop-only hidden>' + UI.icon("printer") + ' <span id="odSlipLabel">Print slip</span></button>' +
             "</div>" +
+            '<div class="hint" id="odSlipNote" hidden></div>' +
           "</div>" +
         "</div>" +
       "</div>";
@@ -2412,6 +2415,32 @@
       try { await generatePickList(o); } finally { btn.disabled = false; }
     };
     $("odOpenMp").onclick = () => window.open("https://manapool.com/seller/orders/" + encodeURIComponent(o.id), "_blank", "noopener");
+    drawOrderSlip(o);
+  }
+
+  /* #567: Print slip (never printed) / Reprint slip, and when it last printed. */
+  function drawOrderSlip(o) {
+    const btn = $("odSlip");
+    if (!btn) return;
+    btn.hidden = !(G.desktop && G.isAdmin);
+    if (btn.hidden) return;
+    $("odSlipLabel").textContent = o.slipPrintedAt ? "Reprint slip" : "Print slip";
+    const when = o.slipLastPrintedAt || o.slipPrintedAt;
+    $("odSlipNote").hidden = !when;
+    $("odSlipNote").textContent = when ? "Packing slip printed " + new Date(when).toLocaleString() +
+      (o.slipPrintedBy === "batch" && !o.slipLastPrintedAt ? " (by itself)" : "") + "." : "";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const r = await G.api("/api/slips/print", { method: "POST", body: { id: o.id } });
+        Object.assign(o, { slipPrintedAt: r.slipPrintedAt, slipPrintedBy: r.slipPrintedBy, slipLastPrintedAt: r.slipLastPrintedAt });
+        UI.toast("Packing slip for order " + (o.label || G.shortOrderId(o.id)) + " sent to the printer.", "ok");
+        if (expandedOrderId === o.id) drawOrderSlip(o);
+      } catch (e) {
+        UI.toast("Packing slip: " + e.message, "err");
+      }
+      btn.disabled = false;
+    };
   }
 
   /* Manapool's order LIST endpoint (what fetchOrders() below reads) never

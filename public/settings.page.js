@@ -786,6 +786,88 @@
     });
   }
 
+  /* ============================== Packing slips (#567) ==============================
+     Desktop Grimoire, the administrator: the switch, the printer, the batch
+     times, the store name and return address on the slip, a test slip, and
+     how the last batch went. server/lib/packingSlips.js. */
+  const hourName = h => (h % 12 || 12) + (h < 12 ? " am" : " pm");
+  function drawSlipNotice(d) {
+    const r = d.run;
+    const notes = [];
+    if (d.settings.on && r && r.error) {
+      notes.push(callout("bad", "octagon-x", "<h3>Packing slips didn't print</h3>" + G.esc(r.error) + " " +
+        (r.left ? G.esc(r.left + " order" + (r.left === 1 ? "" : "s") + " will print when it works again; Grimoire tries every half hour.") : "")));
+    }
+    if (d.settings.on && r && r.fetchError) {
+      notes.push(callout("warn", "triangle-alert", "<h3>Couldn't get your newest orders from Mana Pool</h3>" + G.esc(r.fetchError) +
+        " Orders Grimoire already had were printed. It tries again every half hour, so newer orders print once Mana Pool answers."));
+    }
+    $("slipNotice").innerHTML = notes.join("");
+    const s = d.settings;
+    $("slipLast").textContent = !s.on ? "Off. Orders aren't printed by themselves."
+      : !r ? "On since " + whenOf(s.onSince) + ". Orders placed from then on print at " + s.hours.map(hourName).join(", ") + "."
+      : "Last batch " + whenOf(r.at) + ": " + r.printed + " slip" + (r.printed === 1 ? "" : "s") + " printed" +
+        (r.skipped && r.skipped.length ? ", " + r.skipped.length + " without their items from Mana Pool (tried again next time)" : "") +
+        (r.fetchError ? ". Mana Pool couldn't be reached first, so only orders Grimoire already had were printed" : "") +
+        (!r.doneAt ? " (still printing, or cut off: the rest print shortly)" : "") + ".";
+  }
+  async function loadSlipPrinters(selected) {
+    const sel = $("slipPrinter");
+    sel.innerHTML = '<option value="">Finding printers…</option>';
+    let list = [];
+    try { list = (await G.api("/api/slips/printers")).printers || []; }
+    catch (e) { UI.setStatus("slipStatus", e.message, "err"); }
+    const names = list.map(p => p.name);
+    if (selected && !names.includes(selected)) list.push({ name: selected, missing: true });
+    sel.innerHTML = '<option value="">Pick a printer</option>' + list.map(p => '<option value="' + G.esc(p.name) + '">' + G.esc(p.name) +
+      (p.missing ? " (not found on this PC)" : p.offline ? " (offline)" : p.isDefault ? " (default)" : "") + "</option>").join("");
+    sel.value = selected || "";
+  }
+  async function wireSlips() {
+    if (!G.desktop || !G.isAdmin) { $("slipBox").hidden = true; return; }
+    const hourOpts = (blank) => (blank ? '<option value="">—</option>' : "") +
+      Array.from({ length: 24 }, (_, h) => '<option value="' + h + '">' + hourName(h) + "</option>").join("");
+    ["slipHour0", "slipHour1", "slipHour2"].forEach((id, i) => { $(id).innerHTML = hourOpts(i > 0); });
+    let d;
+    try { d = await G.api("/api/slips"); } catch (e) { UI.setStatus("slipStatus", e.message, "err"); return; }
+    const fill = () => {
+      const s = d.settings;
+      $("slipOn").checked = !!s.on;
+      ["slipHour0", "slipHour1", "slipHour2"].forEach((id, i) => { $(id).value = s.hours[i] != null ? String(s.hours[i]) : ""; });
+      $("slipStore").value = s.storeName || "";
+      $("slipStore").placeholder = d.username || "";
+      $("slipReturn").value = s.returnAddress || "";
+      drawSlipNotice(d);
+    };
+    fill();
+    loadSlipPrinters(d.settings.printer);
+    const form = () => ({
+      printer: $("slipPrinter").value,
+      hours: ["slipHour0", "slipHour1", "slipHour2"].map(id => $(id).value).filter(v => v !== "").map(Number),
+      storeName: $("slipStore").value.trim() || d.username || "",
+      returnAddress: $("slipReturn").value
+    });
+    $("slipSave").onclick = async () => {
+      $("slipSave").disabled = true;
+      UI.setStatus("slipStatus", "Saving…", "work");
+      try {
+        d = await G.api("/api/slips/settings", { method: "POST", body: Object.assign(form(), { on: $("slipOn").checked }) });
+        fill();
+        UI.setStatus("slipStatus", d.settings.on ? "Saved. New orders print by themselves from now on." : "Saved.", "ok");
+      } catch (e) { UI.setStatus("slipStatus", e.message, "err"); }
+      $("slipSave").disabled = false;
+    };
+    $("slipTest").onclick = async () => {
+      $("slipTest").disabled = true;
+      UI.setStatus("slipStatus", "Printing a test slip…", "work");
+      try {
+        await G.api("/api/slips/test", { method: "POST", body: form() });
+        UI.setStatus("slipStatus", "Test slip sent to the printer. Check that it printed on one side only.", "ok");
+      } catch (e) { UI.setStatus("slipStatus", e.message, "err"); }
+      $("slipTest").disabled = false;
+    };
+  }
+
   /* ============================== Admin ============================== */
   /* The dashboard itself moved to /admin.html - this is just a doorway,
      shown for moderator+ (G.isModerator covers both), same "your role
@@ -1489,6 +1571,7 @@
 
     wireManapool();
     wirePitneyBowes();
+    wireSlips();
 
     $("wipe").onclick = async () => {
       const n = G.state.cards.reduce((s, r) => s + r.quantity, 0);
