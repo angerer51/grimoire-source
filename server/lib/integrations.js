@@ -175,7 +175,7 @@ async function mpJson(creds, url, opts) {
       return await jsonRequest(url, Object.assign({}, opts, { headers: fresh }));
     }
   } catch (e) { failed = failed || e; throw e; } finally {
-    mpActivity.record(creds.userId, mpActivity.actionKey(mpPathKey(url), o.method),
+    mpActivity.record(creds.userId, mpActivity.actionKey(mpPathKey(url), o.method, o.activity),
       mpActivity.resultOf(failed), Array.isArray(o.body) ? o.body.length : 0);
   }
 }
@@ -1512,6 +1512,31 @@ async function manapoolMarkShipped(creds, orderId, tracking) {
   }
 }
 
+/* Marking an order Processing on Manapool as its pick ticket is made (#570).
+   Manapool's fulfillment statuses run unfulfilled (null) -> processing ->
+   shipped -> delivered; processing takes no tracking. Only an order still
+   unfulfilled is moved: orderShip.pushProcessing reads it fresh first, so
+   one already processing, shipped or past that is never moved backwards. */
+const UNFULFILLED = new Set(["", "unfulfilled", "null"]);
+function orderIsUnfulfilled(status) {
+  return UNFULFILLED.has(String(status == null ? "" : status).trim().toLowerCase());
+}
+/* One write to the seller's account: { ok: true, released, sent, status }.
+   A 409 is Manapool's "order released" (refunded, replaced or cancelled
+   there: nothing to change); any other refusal throws, as jsonRequest does. */
+async function manapoolMarkProcessing(creds, orderId) {
+  mpGuard(creds);
+  const body = { status: "processing" };
+  try {
+    const data = await mpJson(creds, mpUrl("orderFulfillment", {}, { id: orderId }), { method: "PUT", body, activity: "processing" });
+    const f = (data && data.fulfillment) || {};
+    return { ok: true, released: false, sent: body, status: f.status || "processing" };
+  } catch (e) {
+    if (e.upstream === 409) return { ok: true, released: true, sent: body, status: null };
+    throw e;
+  }
+}
+
 /* ============================ Pitney Bowes ============================ */
 const pb = () => cfg.pitneyBowes || {};
 function pbFeatureOn() { return !!pb().enabled; }
@@ -1653,6 +1678,7 @@ module.exports = {
   manapoolPrices, manapoolCatalogPrices, manapoolSealedCatalog, manapoolListBulkSealed, manapoolLookupSingles, manapoolAdjustListings, manapoolOrderEntrySync,
   manapoolBuyerOrders, manapoolBuyerOrder, manapoolMarkReceived, normalizeBuyerOrder,
   manapoolMarkShipped, mpFulfillmentBody, mpShipFailure, orderNeedsTracking,
+  manapoolMarkProcessing, orderIsUnfulfilled,
   manapoolReady: mpReady, manapoolCanWriteInventory: mpCanWriteInventory, MP_OTHER_APP,
   shippingEnabled: pbFeatureOn, shippingStatus, createLabel,
   normalizeOrder, normalizeListing, orderIsFinal, ordersToRecheck,

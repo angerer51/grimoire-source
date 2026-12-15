@@ -25,6 +25,9 @@
      cached order (orders/<user>.json) the moment its print job is handed to
      Windows, so re-fetches, restarts and other devices never reprint it.
      Print slip / Reprint slip on the order prints it again on request.
+   - Print packing slips on the pick queue's ticked tickets (#569) prints
+     several at once (printMany): straight to the printer on desktop, in the
+     browser's print window on the website (printDocument, the same sheets).
    - Printing is slipPrinter.js (headless Edge -> PNG -> .NET, one-sided).
      It's passed in, so the tests never reach a printer.
    - No buyer detail is logged: log lines carry order labels and counts. */
@@ -170,8 +173,11 @@ function qrSvg(text, px) {
 
 const FONT_FACES = [["IBM Plex Sans", 400, "plex-sans-400"], ["IBM Plex Sans", 600, "plex-sans-600"],
   ["IBM Plex Sans", 700, "plex-sans-700"], ["IBM Plex Mono", 400, "plex-mono-400"], ["IBM Plex Mono", 500, "plex-mono-500"]];
-function fontCss(fontDir) {
-  const base = pathToFileURL(fontDir || path.join(__dirname, "..", "..", "public", "fonts")).href.replace(/\/?$/, "/");
+// fontUrl: a web address for the fonts (the website's print window, #569);
+// otherwise the files on disk, for headless Edge.
+function fontCss(fontDir, fontUrl) {
+  const base = fontUrl ? String(fontUrl).replace(/\/?$/, "/")
+    : pathToFileURL(fontDir || path.join(__dirname, "..", "..", "public", "fonts")).href.replace(/\/?$/, "/");
   return FONT_FACES.map(([f, w, file]) => "@font-face{font-family:'" + f + "';font-weight:" + w + ";src:url('" + base + file + ".woff2') format('woff2')}").join("");
 }
 
@@ -292,6 +298,22 @@ function pageDocument(sheetHtml, opts) {
     fontCss(opts && opts.fontDir) + CSS + "</style></head><body>" + sheetHtml + "</body></html>";
 }
 
+/* Several orders' slips as one document for the browser's print window
+   (#569, the website): every sheet of every order, each on its own Letter
+   page, from the same slipPages() and CSS the PC's printer gets, so the two
+   can't drift. entries: [{ order, settings }] (the store name and return
+   address each prints with). The sheet is a pixel under 11 in on paper so a
+   rounding browser never spills a blank page between slips. */
+function printDocument(entries, opts) {
+  const sheets = [];
+  for (const e of entries || []) sheets.push(...slipPages(e.order, e.settings));
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Packing slips</title><style>' +
+    fontCss(null, (opts && opts.fontUrl) || "/fonts/") + CSS +
+    ".pg{break-after:page;page-break-after:always}.pg:last-child{break-after:auto;page-break-after:auto}" +
+    "@media print{.pg{height:1055px}}@media screen{html,body{background:#ccc}.pg{margin:16px auto}}" +
+    "</style></head><body>" + sheets.join("") + "</body></html>";
+}
+
 /* The test slip: a made-up order, never a real buyer. Mana Pool's own
    sample order id, so the QR code opens a real (sample) page. */
 function sampleOrder(now) {
@@ -319,6 +341,43 @@ async function printOrder(order, settings, printer, opts) {
   const sheets = slipPages(order, settings).map(h => pageDocument(h, opts));
   await printer.printSheets(settings.printer, sheets, "Packing slip " + (order.label || order.id));
   return sheets.length;
+}
+
+/* Slips for orders picked by hand (#569: the tickets ticked on Order
+   Fulfillment's pick queue), in the order given. deps: { ids, find(id) ->
+   { holderId, order } | null (the orders cache that has it), settingsFor(
+   holderId), detail(holderId, id) -> the order fresh from Mana Pool,
+   cancelled(status), print(order, settings) (desktop: to the printer; left
+   out: the slips are gathered for the browser's print window), stamp(
+   holderId, id, at) -> the order's stamps }. One order failing never stops
+   the rest. Resolves { printed: [{ id, label, ...stamps }], skipped: [{ id,
+   label, why: "notFetched" | "cancelled" }], failed: [{ id, label, error }],
+   entries: [{ order, settings }] for printDocument() }. */
+async function printMany(deps) {
+  const out = { printed: [], skipped: [], failed: [], entries: [] };
+  for (const id of deps.ids) {
+    const hit = await deps.find(id);
+    if (!hit) { out.skipped.push({ id, label: "", why: "notFetched" }); continue; }
+    let order = hit.order;
+    const label = String(order.label || "");
+    if (deps.cancelled(order.status)) { out.skipped.push({ id, label, why: "cancelled" }); continue; }
+    if (!printable(order)) {
+      try { order = await deps.detail(hit.holderId, id); }
+      catch (e) { out.failed.push({ id, label, error: "Couldn't get its items and address from Mana Pool (" + e.message + ")." }); continue; }
+      if (order && deps.cancelled(order.status)) { out.skipped.push({ id, label, why: "cancelled" }); continue; }
+      if (!printable(order)) { out.failed.push({ id, label, error: "Mana Pool sent no items or address for it, so there's nothing to print." }); continue; }
+    }
+    const settings = await deps.settingsFor(hit.holderId);
+    if (deps.print) {
+      try { await deps.print(order, settings); }
+      catch (e) { out.failed.push({ id, label, error: e.message }); continue; }
+    } else {
+      out.entries.push({ order, settings });
+    }
+    const stamps = await deps.stamp(hit.holderId, id, new Date().toISOString());
+    out.printed.push(Object.assign({ id, label: String(order.label || label) }, stamps));
+  }
+  return out;
 }
 
 /* One account's batch. deps: { userId, settings, printer, refresh(userId)
@@ -413,6 +472,6 @@ function _reset() { busy = false; stopping = false; current = null; }
 module.exports = {
   DEFAULTS, MAX_TIMES, RETRY_MS, UNFINISHED_MS, FETCH_BELL_AFTER, MAX_PER_BATCH, CONDITION_NAMES, FINISH_NAMES, LANG_NAMES,
   settingsOf, applySettings, lastSlot, due, toPrint, printable, buyerUrl,
-  paginate, rowPx, slipPages, pageDocument, sampleOrder, printOrder, runBatch, runDue, stop,
+  paginate, rowPx, slipPages, pageDocument, printDocument, sampleOrder, printOrder, printMany, runBatch, runDue, stop,
   busy: () => busy, _reset
 };

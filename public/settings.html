@@ -280,14 +280,17 @@
           </div>
         </div>
 
-        <!-- #567: desktop Grimoire, the administrator: a slip for each new Mana Pool order, printed by itself. -->
-        <div class="move-box" style="margin-top:10px" id="slipBox" data-desktop-only hidden>
+        <!-- #567: desktop Grimoire, the administrator: a slip for each new Mana Pool order, printed by itself.
+             #569: the website has only the store name and return address (slips print from Order Fulfillment there). -->
+        <div class="move-box" style="margin-top:10px" id="slipBox" hidden>
           <strong>Packing slips</strong>
-          <div class="hint" style="margin-top:4px">A packing slip for each new Mana Pool order, printed on this PC's printer by itself at the times you pick.
+          <div class="hint" style="margin-top:4px" data-desktop-only hidden>A packing slip for each new Mana Pool order, printed on this PC's printer by itself at the times you pick.
             <a href="/help.html#packing-slips">More in Help</a></div>
-          <div id="slipNotice"></div>
-          <label class="row" style="margin-top:8px"><input type="checkbox" id="slipOn"> <span>Print slips for new orders by themselves</span></label>
-          <div class="row" style="margin-top:8px;align-items:flex-start">
+          <div class="hint" style="margin-top:4px" data-hosted-only>What the packing slips you print from Order Fulfillment say at the top.
+            <a href="/help.html#packing-slips-print">More in Help</a></div>
+          <div id="slipNotice" data-desktop-only hidden></div>
+          <label class="row" style="margin-top:8px" data-desktop-only hidden><input type="checkbox" id="slipOn"> <span>Print slips for new orders by themselves</span></label>
+          <div class="row" style="margin-top:8px;align-items:flex-start" data-desktop-only hidden>
             <label style="flex:2">Printer <select id="slipPrinter"></select></label>
             <label style="flex:1">Print at <select id="slipHour0"></select></label>
             <label style="flex:1">And at <select id="slipHour1"></select></label>
@@ -299,9 +302,9 @@
           </div>
           <div class="form-row" style="margin-top:8px">
             <button id="slipSave" class="small primary">Save packing slips</button>
-            <button id="slipTest" class="small ghost"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#printer></use></svg> Print a test slip</button>
+            <button id="slipTest" class="small ghost" data-desktop-only hidden><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#printer></use></svg> Print a test slip</button>
           </div>
-          <div class="hint" id="slipLast" style="margin-top:6px"></div>
+          <div class="hint" id="slipLast" style="margin-top:6px" data-desktop-only hidden></div>
           <div id="slipStatus" class="status"></div>
         </div>
 

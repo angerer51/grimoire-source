@@ -281,3 +281,84 @@ test("cut off mid-batch: the start is saved unfinished, and the next run prints 
   assert.equal(again.printed, 1);
   assert.deepEqual(srv.printed.map(p => p.name), ["Packing slip 100-a", "Packing slip 100-b"]);
 });
+
+/* #569: Print packing slips on the pick queue's ticked tickets. */
+test("printDocument: every order's sheets in one document, each on its own page, the same sheets the printer gets", () => {
+  const long = order("L", at(11, 9), { lines: Array.from({ length: 40 }, (_, i) => line("Card " + i)) });
+  const short = order("S", at(11, 10));
+  const opts = { storeName: "Sample Cards", returnAddress: "1 Main St\nAnytown OH" };
+  const html = slips.printDocument([{ order: short, settings: opts }, { order: long, settings: opts }]);
+  const expected = slips.slipPages(short, opts).concat(slips.slipPages(long, opts));
+  assert.ok(expected.length >= 3, "the long order carries on to another sheet");
+  assert.ok(html.includes(expected.join("")), "the sheets are slipPages' own, in order");
+  assert.equal(html.split('<div class="pg">').length - 1, expected.length);
+  assert.match(html, /@page\{size:letter;margin:0\}/);
+  assert.match(html, /\.pg\{break-after:page/);
+  assert.match(html, /url\('\/fonts\/plex-sans-400\.woff2'\)/, "fonts from the site, not the disk");
+  assert.ok(!html.includes("file:"), "no file: addresses in the browser's copy");
+  assert.ok(html.indexOf("100-S") < html.indexOf("100-L"), "in the order given");
+});
+
+function manyDeps(caches, extra) {
+  const stamped = [];
+  const deps = Object.assign({
+    ids: [],
+    find: async id => {
+      for (const [holderId, list] of Object.entries(caches)) {
+        const o = list.find(x => x.id === id);
+        if (o) return { holderId, order: o };
+      }
+      return null;
+    },
+    settingsFor: async holderId => ({ storeName: "Store of " + holderId, returnAddress: "" }),
+    detail: async (holderId, id) => Object.assign({}, caches[holderId].find(x => x.id === id), { lines: [line("Fetched")], ship }),
+    cancelled: s => ["cancelled", "refunded", "replaced"].includes(s),
+    stamp: async (holderId, id, at) => {
+      stamped.push(holderId + ":" + id);
+      return { slipPrintedAt: at, slipPrintedBy: "packer", slipLastPrintedAt: at };
+    }
+  }, extra);
+  return { deps, stamped };
+}
+
+test("printMany (website): gathers the printable orders in order, skips unknown and cancelled ones, stamps what's printed", async () => {
+  const caches = {
+    owner: [order("A", at(11, 9)), order("B", at(11, 9), { status: "refunded" }), order("C", at(11, 9), { lines: [], ship: null })],
+    teammate: [order("D", at(11, 9))]
+  };
+  const { deps, stamped } = manyDeps(caches, { ids: ["D", "A", "X", "B", "C"] });
+  const out = await slips.printMany(deps);
+  assert.deepEqual(out.printed.map(p => p.id), ["D", "A", "C"]);
+  assert.deepEqual(out.entries.map(e => e.order.id), ["D", "A", "C"]);
+  assert.equal(out.entries[0].settings.storeName, "Store of teammate", "the order's own account's store name");
+  assert.equal(out.entries[2].order.lines[0].name, "Fetched", "no items cached: fetched from Mana Pool first");
+  assert.deepEqual(out.skipped, [{ id: "X", label: "", why: "notFetched" }, { id: "B", label: "100-B", why: "cancelled" }]);
+  assert.deepEqual(out.failed, []);
+  assert.deepEqual(stamped, ["teammate:D", "owner:A", "owner:C"]);
+  assert.ok(out.printed[0].slipPrintedAt);
+});
+
+test("printMany (desktop): one order failing doesn't stop the rest; a failed fetch or nothing to print is named, not stamped", async () => {
+  const caches = { me: [order("A", at(11, 9)), order("B", at(11, 9)), order("C", at(11, 9), { lines: [] }), order("E", at(11, 9), { lines: [] }),
+    order("F", at(11, 9), { lines: [] })] };
+  const printedOn = [];
+  const { deps, stamped } = manyDeps(caches, {
+    ids: ["A", "B", "C", "E", "F"],
+    print: async (o, s) => { if (o.id === "B") throw new Error("The printer is offline."); printedOn.push(o.id + "@" + s.storeName); },
+    detail: async (holderId, id) => {
+      if (id === "E") throw new Error("Mana Pool is down");
+      if (id === "F") return Object.assign({}, caches.me.find(x => x.id === id), { status: "cancelled" });
+      return Object.assign({}, caches.me.find(x => x.id === id), { lines: [] });
+    }
+  });
+  const out = await slips.printMany(deps);
+  assert.deepEqual(printedOn, ["A@Store of me"]);
+  assert.deepEqual(out.printed.map(p => p.id), ["A"]);
+  assert.deepEqual(out.failed.map(f => f.id), ["B", "C", "E"]);
+  assert.match(out.failed[0].error, /offline/);
+  assert.match(out.failed[1].error, /no items or address/);
+  assert.match(out.failed[2].error, /Mana Pool is down/);
+  assert.deepEqual(out.skipped, [{ id: "F", label: "100-F", why: "cancelled" }], "cancelled since: found out on the fresh fetch");
+  assert.deepEqual(out.entries, [], "the desktop prints, it gathers nothing");
+  assert.deepEqual(stamped, ["me:A"]);
+});

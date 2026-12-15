@@ -22,7 +22,7 @@ const SHIP = "shipping-costs";
 const withShip = (prefs, due, ptDue, mpcDue, rpDue, mpaDue) => {
   const p = Object.assign({}, prefs || {});
   p.whatsNewDone = [].concat(p.whatsNewDone || [], due ? [] : [SHIP], ptDue ? [] : [PT], mpcDue ? [] : [MPC], rpDue ? [] : [RP],
-    mpaDue ? [] : [MPA]);
+    mpaDue ? [] : [MPA], [MPP]);
   return p;
 };
 // #497: the third tutorial, also treated as finished here (it has its own test below).
@@ -33,7 +33,9 @@ const MPC = "mp-connect";
 const RP = "rule-presets";
 // #515: the sixth (Mana Pool activity), finished here too unless a test passes mpaDue.
 const MPA = "mp-activity";
-const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA);
+// #570: the Processing-on-Manapool one, always finished here (it's a plain step-card tutorial).
+const MPP = "mp-processing";
+const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP);
 const OLD = "2026-01-01T00:00:00Z";
 
 async function open(o) {

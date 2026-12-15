@@ -4376,6 +4376,17 @@ window.UI = (function () {
         { img: "/img/whats-new-backup-3.webp", w: 750, h: 178,
           alt: "Restore: a list of backups with when each was made (the newest saved before a restore), the Grimoire version, the accounts and the size, each with a Restore button, and Restore from another file above.",
           text: "To put a backup back, press Restore beside it, or Restore from another file for one somewhere else (on a new PC). Grimoire shows what's in it, asks for your password, and restarts to put it back: everything or nothing. First it saves a backup of what's there now, so the wrong one can be undone." }
+      ] },
+    { id: "mp-processing", released: "2026-12-14", audience: "manapool",
+      title: "A new pick ticket marks the order Processing on Manapool",
+      summary: "Generating a Manapool order's pick ticket marks the order Processing on Manapool, so the buyer sees it's being worked on.",
+      steps: [
+        { img: "/img/whats-new-mp-processing-1.webp", w: 900, h: 213,
+          alt: "A newly generated pick ticket with one card line, and under it: Marked Processing on Manapool, with the date and time.",
+          text: "Generating a pick ticket for a Manapool order (an order's Generate pick button, or Generate pick lists for the ticked ones) now marks the order Processing on Manapool, so the buyer sees it's being worked on. The ticket says when." },
+        { img: "/img/whats-new-mp-processing-2.webp", w: 720, h: 110,
+          alt: "A red Not marked Processing on Manapool panel with the reason, and Retry and Open in Manapool buttons.",
+          text: "Only an order Manapool still has as unfulfilled is changed. If Manapool can't be reached, the ticket is still made and says Not marked Processing on Manapool, with the reason and Retry." }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */

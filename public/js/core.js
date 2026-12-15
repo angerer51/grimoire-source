@@ -8674,6 +8674,37 @@ window.G = (function () {
     return rec;
   }
 
+  /* ---- Marking the Manapool order Processing when its ticket is made (#570) ----
+     Same route as the ship push above, POST /api/manapool/order/:id/processing.
+     The server changes only an order Manapool still has as unfulfilled. The
+     answer is kept on the ticket as p.manapoolProcessing = { ok, at, status:
+     "processing", skipped?: Manapool's own status when it was left alone,
+     error? }. A failure shows on the ticket with Retry until it's shipped (the
+     ship push then tells Manapool more than this would). Never throws; the
+     caller persists. */
+  const manapoolProcessingFailed = p => isManapoolOrderTicket(p) && p.status !== "shipped" &&
+    !!p.manapoolProcessing && p.manapoolProcessing.ok === false;
+  const MP_SKIPPED_WORDS = { released: "refunded, replaced or cancelled" };
+  const mpSkippedWord = s => MP_SKIPPED_WORDS[s] || String(s || "").replace(/_/g, " ");
+  async function pushProcessingToManapool(pickListId) {
+    const first = pickLists().find(x => x.id === pickListId);
+    if (!isManapoolOrderTicket(first)) return null;
+    let rec;
+    try {
+      rec = await api("/api/manapool/order/" + encodeURIComponent(first.orderId) + "/processing", { method: "POST", body: {} });
+    } catch (e) {
+      rec = { ok: false, at: new Date().toISOString(), status: "processing",
+        error: "Couldn't reach Grimoire's server" + (e && e.message ? " (" + e.message + ")" : "") + "." };
+    }
+    const p = pickLists().find(x => x.id === pickListId);
+    if (!p) return rec;
+    p.manapoolProcessing = rec;
+    logAudit({ action: "ship", note: !rec.ok ? "Couldn't mark " + p.id + "'s order Processing on Manapool: " + rec.error
+      : rec.skipped ? "Left " + p.id + "'s order as it was on Manapool (" + mpSkippedWord(rec.skipped) + " there)"
+      : "Marked " + p.id + "'s order Processing on Manapool" });
+    return rec;
+  }
+
   /* Packed and ready to ship (#386): the last thing Warehouse Mode does to a
      ticket. Still status "picked" (no stock effect); the desk shows it on the
      queue, then weighs, labels and marks it shipped as before. */
@@ -12031,6 +12062,7 @@ window.G = (function () {
     pickLists, newPickList, nextPickListId, addToPickList, currentManualPickList,
     completePickList, markPickListShipped, markPickListPacked,
     isManapoolOrderTicket, orderNeedsTracking, pickNeedsTracking, manapoolShipFailed, pushShippedToManapool,
+    manapoolProcessingFailed, pushProcessingToManapool, mpSkippedWord,
     COUNTER_SOURCES, isCounterSale, PAY_METHODS, PAY_METHOD_NAMES, ORDER_SOURCE_NAMES, counterSaleName, counterOrderWord, counterContact, counterFree, counterFindCards,
     enterWalkInOrder, handOverCounterSale, counterSaleTotal, cancelCounterSale, orderEntryListingSync,
     orderWasCancelled, noteOrderStatuses, loadCancelledOrders, pickOrderCancelled, bookManapoolRefunds, saleRefund, saleRefundDate, returnRefundKeys, mpRefundNote, sortingTrays, cancelPickedOrder, rfCancelledOrders,

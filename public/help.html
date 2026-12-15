@@ -349,7 +349,7 @@
       </ul>
       <p>At each time, Grimoire fetches your orders from Mana Pool and prints one slip for every order that hasn't had one, oldest first. Orders that are cancelled, refunded or already shipped don't print. Each order prints by itself only once. If the PC or Grimoire was off at that time, the slips print when Grimoire next starts (Grimoire can start when you sign in to Windows). If the printer couldn't print, or Mana Pool couldn't be reached to get the newest orders, Grimoire says so on Settings and in your notifications (once a day), and tries again every half hour. If Grimoire was closed part way through, the rest print when it next starts.</p>
       <p>The slip folds in thirds for a #10 window envelope: the buyer's address shows through the window. The top right has a QR code the buyer can scan to open the order on Mana Pool. The lower part lists what's in the envelope, with prices and what they paid. A long order carries on to a second sheet.</p>
-      <p>To print an order's slip again, or one from before you switched this on, open the order on <b>Order Fulfillment → Orders</b> and press <b>Reprint slip</b> or <b>Print slip</b>.</p>
+      <p>To print an order's slip again, or one from before you switched this on, open the order on <b>Order Fulfillment → Orders</b> and press <b>Reprint slip</b> or <b>Print slip</b>. To print several at once, tick their orders on the same <b>Orders</b> tab and press <b>Print packing slips</b> (<a href="#packing-slips-print">§9</a>).</p>
       </div>
       <h3>Three pages, three jobs</h3>
       <ul class="deflist">
@@ -417,6 +417,7 @@
       <p><b>Order Fulfillment</b> takes a Manapool order through pick, pack and ship, and a walk-in order through pick and hand-over. <b>Deck List</b> is a separate page.</p>
       <h3>Incoming orders</h3>
       <p>Orders appear on the <b>Orders</b> tab when you open or refresh the page. Press <i>Generate pick list</i> on an order, or tick several and press <i>Generate pick lists</i>. You land on the Pick tab.</p>
+      <p>Generating a Manapool order's pick ticket also marks the order <b>Processing</b> on Manapool, so the buyer sees it's being worked on. Only an order Manapool still has as unfulfilled is changed: one already processing, shipped, refunded or replaced there is left as it is. The open ticket says how it went. If Manapool can't be reached or says no, the ticket is still made and says <i>Not marked Processing on Manapool</i>, with the reason and a <b>Retry</b> button (and <b>Retry all</b> when several failed). Walk-in, kiosk and TCGplayer tickets never touch Manapool.</p>
       <h3>Picking</h3>
       <ol class="steps">
         <li>Open a ticket on the Pick list tab. To discard an open one, press the X on its row.</li>
@@ -430,6 +431,13 @@
       </ol>
       <p><b>Chase a short line after picking:</b> a ticket that finished with a line short, and hasn't shipped, shows a <b>Chase</b> button on that line on the Pick list tab. Choose where the copies are: on the book in another bin (taken from there), or a bin where the short was a mistake and the card was really there. For that one, make sure the copy is in hand: Grimoire puts it back on the book and takes it straight off again in one logged step (the activity log says it was a chase of a short on that ticket). The line stops being short, the pull and its cost go onto the ticket, the <span class="short-tag">short</span> tag goes once nothing is short, and the bin's count request that short made is cleared. Chasing is done at the desk, not yet in Warehouse Mode.</p>
       <p>If a location has a <b>sorting method</b> (<a href="#locations">§2</a>), its lines follow that order on screen and on paper. The <b><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#map-pin></use></svg></b> button next to a pull shows where the card sits.</p>
+      <h3 id="packing-slips-print">Printing packing slips</h3>
+      <p>Tick the orders on the <b>Orders</b> tab and press <b><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#printer></use></svg> Print packing slips</b>. Each ticked order gets one slip, in the order the orders are listed, up to 40 at a time. If the search or status filter hides some ticked orders, Grimoire asks before printing them too. Orders cancelled or refunded on Mana Pool are skipped; Grimoire says which. Anyone who works the pick queue can print them.</p>
+      <ul class="deflist">
+        <li data-hosted-only><b>On the website</b>: your browser's print window opens with every slip, each on its own sheet. Pick your printer there and print on US Letter. Set the <b>store name</b> and an optional <b>return address</b> printed at the top in <b>Settings → Integrations → Packing slips</b>; with no store name the slip says <i>Your Mana Pool seller</i>.</li>
+        <li data-desktop-only hidden><b>In Grimoire on your own computer</b>: the slips go straight to the printer chosen in <b>Settings → Integrations → Packing slips</b> (<a href="#packing-slips">§8</a>), one-sided, with no print window. If an order can't print, the rest still do and Grimoire names the one that didn't.</li>
+      </ul>
+      <p>The slip folds in thirds for a #10 window envelope, with a QR code the buyer can scan to open the order on Mana Pool; a long order carries on to a second sheet. Each order is marked printed, so a slip that prints by itself each day never prints it again, and the order on the <b>Orders</b> tab says when it was printed.</p>
       <h3>Picking several orders together</h3>
       <p>Tick two or more tickets and press <b><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#clipboard-list></use></svg> Pick together</b>. Each order stays its own ticket.</p>
       <ol class="steps">
@@ -941,6 +949,27 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.15-02</span><span class="ce-date">Dec 15, 2026</span></div>
+      <ul>
+        <li>New: generating a pick ticket for a Manapool order on <b>Order Fulfillment</b> now marks the order <b>Processing</b> on Manapool, so the buyer sees it's being worked on. Only an order Manapool still has as unfulfilled is changed; one already processing, shipped, refunded or replaced is left as it is.</li>
+        <li>New: if Manapool can't be reached or says no, the ticket is still made and says <b>Not marked Processing on Manapool</b>, with the reason and a <b>Retry</b> button. Your Mana Pool activity in <b>Settings</b> lists each one as "Marked an order processing".</li>
+      </ul>
+    </div>
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.15-01</span><span class="ce-date">Dec 15, 2026</span></div>
+      <ul>
+        <li>Changed: <b>Print packing slips</b> moved from the <b>Pick list</b> tab to the <b>Orders</b> tab, next to <b>Generate pick lists</b>. It prints a slip for every ticked order (up to 40 at a time) and asks first if the search or filter hides some of them.</li>
+      </ul>
+    </div>
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.14-01</span><span class="ce-date">Dec 14, 2026</span></div>
+      <ul>
+        <li>New: on <b>Order Fulfillment</b>'s <b>Pick list</b> tab, tick several tickets and press <b>Print packing slips</b> to print a slip for each Mana Pool order at once. In Grimoire on your own computer they go straight to your packing slip printer; on the website they open in your browser's print window, one slip per sheet.</li>
+        <li>New: on the website, <b>Settings → Integrations → Packing slips</b> sets the store name and return address printed on the slips.</li>
+        <li>Improved: an order on the <b>Orders</b> tab says when its packing slip was printed, on the website too.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.13-01</span><span class="ce-date">Dec 13, 2026</span></div>
       <ul>

@@ -13,7 +13,9 @@
    and their current store's.
 
    Never throws for a Manapool problem: it answers { ok: false, error } so
-   the ticket can say "Not sent to Manapool" with the reason and offer Retry. */
+   the ticket can say "Not sent to Manapool" with the reason and offer Retry.
+   pushProcessing does the same when a ticket is generated: the order goes
+   to Processing on Manapool (#570). */
 
 const store = require("./store");
 const orgs = require("./orgs");
@@ -126,4 +128,47 @@ async function pushShipped({ user, docOwner, orderId, tracking }) {
   return { ok: true, at, status: "shipped", tracking: t, alreadyDone: !!out.alreadyDone, needsTracking };
 }
 
-module.exports = { holderCandidates, findOrder, pushShipped, cancelledOrders, orderWasCancelled, cancelledWord };
+/* Generating a Manapool order's pick ticket marks the order Processing on
+   Manapool (#570), through the same holder's connection as Mark shipped.
+   Only an order Manapool still has as unfulfilled is changed: it's read
+   fresh first (the cache may be hours old), so one already processing,
+   shipped, delivered, refunded or replaced is left alone, never moved
+   backwards. Resolves the record the ticket keeps: { ok, at, status:
+   "processing", skipped?: what Manapool has instead, error? }. Like
+   pushShipped, never throws for a Manapool problem. */
+async function pushProcessing({ user, docOwner, orderId }) {
+  const at = new Date().toISOString();
+  const fail = error => ({ ok: false, at, status: "processing", error });
+  const skip = status => ({ ok: true, at, status: "processing", skipped: statusKey(status) || "unknown" });
+  if (!integrations.manapoolEnabled()) return fail("Manapool is turned off on this server.");
+  const gone = (await cancelledOrders(user, docOwner)).find(o => o.id === String(orderId));
+  if (gone) return skip(gone.status);
+  const hit = await findOrder(user, docOwner, orderId);
+  if (!hit) {
+    return fail("This order isn't in the fetched orders of anyone working this inventory, so Grimoire can't tell " +
+      "which Manapool account it belongs to. Fetch orders on the Orders tab, then retry.");
+  }
+  let live, out = null;
+  try {
+    live = await integrations.manapoolOrder(hit.creds, orderId);
+    if (integrations.orderIsUnfulfilled(live.status)) out = await integrations.manapoolMarkProcessing(hit.creds, orderId);
+  } catch (e) {
+    return fail(integrations.mpShipFailure(e));
+  }
+  const now = out && !out.released ? "processing" : out ? "" : live.status;
+  // The holder's cache shows what Manapool has now, so Orders says so before
+  // the next Fetch orders.
+  try {
+    await store.updateOrders(hit.holderId, doc => {
+      const o = (doc.orders || []).find(x => x && String(x.id) === String(orderId));
+      if (!o) return;
+      if (now) o.status = now;
+      if (out && !out.released) o.grimoire = Object.assign({}, o.grimoire, { manapoolProcessingAt: at });
+    });
+  } catch (e) { /* the push itself worked; the cache catches up on the next fetch */ }
+  if (!out) return skip(live.status);
+  if (out.released) return skip("released");
+  return { ok: true, at, status: "processing" };
+}
+
+module.exports = { holderCandidates, findOrder, pushShipped, pushProcessing, cancelledOrders, orderWasCancelled, cancelledWord };

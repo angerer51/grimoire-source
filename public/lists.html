@@ -32,6 +32,7 @@
           <button id="mpFetch" class="primary"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#refresh-cw></use></svg> Fetch orders</button>
           <button id="mpCached">Show cached</button>
           <button id="mpBulkPick">Generate pick lists</button>
+          <button id="mpSlips" disabled title="Print a packing slip for each ticked order"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#printer></use></svg> Print packing slips</button>
           <label class="row">Status
             <select id="mpStatusFilter">
               <option value="">All statuses</option>
@@ -44,7 +45,7 @@
       </div>
       <div id="mpNote" class="hint" style="margin-top:0"></div>
       <div class="hint" style="margin-top:0">Tick orders below, then <b>Generate pick lists</b> to create a separate
-        pick list per order in one go — they are not pooled together.</div>
+        pick list per order in one go — they are not pooled together — or <b>Print packing slips</b> for a slip per order.</div>
       <div class="form-row" style="margin-top:10px;align-items:center;gap:10px">
         <input id="mpSearch" placeholder="Search order no., customer, card, pick ticket…" autocomplete="off"
           aria-label="Search orders" style="flex:1;min-width:0;max-width:420px">
@@ -106,6 +107,7 @@
           </tr></thead><tbody id="pickBody"></tbody></table>
         </div>
         <div id="pickShortSummary" class="hint"></div>
+        <div id="pickMpNote"></div>
         <div id="pickActionArea"></div>
       </div>
       <!-- Pick together (#212): several tickets pulled from one combined

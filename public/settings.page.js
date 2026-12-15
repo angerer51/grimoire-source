@@ -823,8 +823,34 @@
       (p.missing ? " (not found on this PC)" : p.offline ? " (offline)" : p.isDefault ? " (default)" : "") + "</option>").join("");
     sel.value = selected || "";
   }
+  /* #569: the website prints slips from Order Fulfillment's browser print
+     window, so here it has only the store name and return address, for
+     anyone (their own, used on the slips of orders their account fetched). */
+  async function wireSlipStore() {
+    let d;
+    try { d = await G.api("/api/slips/store"); } catch (e) { return; }
+    $("slipBox").hidden = false;
+    const fill = () => {
+      $("slipStore").value = d.storeName || "";
+      $("slipStore").placeholder = "Your Mana Pool seller";
+      $("slipReturn").value = d.returnAddress || "";
+    };
+    fill();
+    $("slipSave").onclick = async () => {
+      $("slipSave").disabled = true;
+      UI.setStatus("slipStatus", "Saving…", "work");
+      try {
+        d = await G.api("/api/slips/store", { method: "POST", body: { storeName: $("slipStore").value, returnAddress: $("slipReturn").value } });
+        fill();
+        UI.setStatus("slipStatus", "Saved.", "ok");
+      } catch (e) { UI.setStatus("slipStatus", e.message, "err"); }
+      $("slipSave").disabled = false;
+    };
+  }
   async function wireSlips() {
-    if (!G.desktop || !G.isAdmin) { $("slipBox").hidden = true; return; }
+    if (!G.desktop) return wireSlipStore();
+    if (!G.isAdmin) { $("slipBox").hidden = true; return; }
+    $("slipBox").hidden = false;
     const hourOpts = (blank) => (blank ? '<option value="">—</option>' : "") +
       Array.from({ length: 24 }, (_, h) => '<option value="' + h + '">' + hourName(h) + "</option>").join("");
     ["slipHour0", "slipHour1", "slipHour2"].forEach((id, i) => { $(id).innerHTML = hourOpts(i > 0); });

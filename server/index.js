@@ -75,7 +75,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.13-01";
+const VERSION = "2026.12.15-02";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -3977,6 +3977,74 @@ route("POST", "/api/slips/print", async ({ req, res, user }) => {
   httpu.sendJson(res, 200, Object.assign({ ok: true }, stamped));
 }, { admin: true, desktop: true });
 
+/* #569: Print packing slips for the tickets ticked on Order Fulfillment's
+   pick queue: { ids: [Mana Pool order id...], to: "printer" | "window" }.
+   Anyone who can work the pick queue, since the packer often isn't an
+   admin. Each order is found in the caller's orders cache, then in a store
+   their teammates' (orderShip.findOrder, as Mark shipped does), and prints
+   with that account's store name and return address. "printer" (desktop
+   Grimoire): straight to the Packing slips printer, the caller's or else a
+   teammate's. "window" (the website): answers the slips as one HTML
+   document for the browser to print. Either way each order printed is
+   stamped like Print slip, so the daily batch never prints it again. */
+route("POST", "/api/slips/many", async ({ req, res, user, docOwner }) => {
+  if (!requireDocOwner(docOwner, res)) return;
+  const body = await httpu.readJsonBody(req, 65536);
+  const toPrinter = body.to === "printer";
+  if (toPrinter && !desktop.on()) { httpu.sendError(res, 400, "Only Grimoire on your own computer prints straight to a printer."); return; }
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(x => String(x || "")).filter(Boolean))];
+  if (!ids.length) { httpu.sendError(res, 400, "Tick at least one Mana Pool order's ticket."); return; }
+  if (ids.length > packingSlips.MAX_PER_BATCH) {
+    httpu.sendError(res, 400, "Print at most " + packingSlips.MAX_PER_BATCH + " packing slips at a time."); return;
+  }
+  const holders = await orderShip.holderCandidates(user, docOwner);
+  let printer = "";
+  if (toPrinter) {
+    for (const id of holders) { printer = packingSlips.settingsOf(await store.readPrefs(id)).printer; if (printer) break; }
+    if (!printer) { httpu.sendError(res, 400, "Pick a printer in Settings → Integrations → Packing slips first."); return; }
+  }
+  const out = await packingSlips.printMany({
+    ids,
+    find: id => orderShip.findOrder(user, docOwner, id),
+    settingsFor: async holderId => packingSlips.settingsOf(await store.readPrefs(holderId)),
+    detail: slipOrderDetail,
+    cancelled: orderShip.orderWasCancelled,
+    print: toPrinter ? (order, s) => packingSlips.printOrder(order, Object.assign({}, s, { printer }), slipPrinter) : null,
+    stamp: (holderId, id, at) => store.updateOrders(holderId, doc => {
+      const o = (doc.orders || []).find(x => x && String(x.id) === id);
+      if (!o) return null;
+      if (!o.slipPrintedAt) Object.assign(o, { slipPrintedAt: at, slipPrintedBy: user.username });
+      o.slipLastPrintedAt = at;
+      return { slipPrintedAt: o.slipPrintedAt, slipPrintedBy: o.slipPrintedBy, slipLastPrintedAt: at };
+    })
+  });
+  log("packing slips: " + out.printed.length + " printed " + (toPrinter ? "on " + printer : "in the browser") + " by " + user.username +
+    (out.printed.length ? " (" + out.printed.map(p => p.label || p.id).join(", ") + ")" : "") +
+    (out.skipped.length ? ", " + out.skipped.length + " skipped" : "") + (out.failed.length ? ", " + out.failed.length + " failed" : ""));
+  httpu.sendJson(res, 200, {
+    printed: out.printed, skipped: out.skipped, failed: out.failed,
+    html: !toPrinter && out.entries.length ? packingSlips.printDocument(out.entries) : null
+  });
+});
+
+/* #569: the store name and return address on the slips, for the website
+   (desktop Grimoire's administrator sets them with the rest of Packing
+   slips above). The caller's own. */
+route("GET", "/api/slips/store", async ({ res, user }) => {
+  const s = packingSlips.settingsOf(await store.readPrefs(user.id));
+  httpu.sendJson(res, 200, { storeName: s.storeName, returnAddress: s.returnAddress, username: user.username });
+});
+
+route("POST", "/api/slips/store", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 8192);
+  let s;
+  await store.updatePrefs(user.id, prefs => {
+    s = packingSlips.applySettings(prefs.slipPrint, { storeName: body.storeName, returnAddress: body.returnAddress }, Date.now(), user.username);
+    prefs.slipPrint = s;
+  });
+  httpu.sendJson(res, 200, { storeName: s.storeName, returnAddress: s.returnAddress, username: user.username });
+});
+
 route("POST", "/api/manapool/list", async ({ req, res, user }) => {
   const body = await httpu.readJsonBody(req, 65536);
   if (!body.card) { httpu.sendError(res, 400, "Send {card, quantity, price, condition}."); return; }
@@ -4223,6 +4291,17 @@ route("POST", "/api/manapool/order/:id/fulfillment", async ({ req, res, params, 
   const body = await httpu.readJsonBody(req, 8192);
   const out = await orderShip.pushShipped({ user, docOwner, orderId: params.id, tracking: body && body.tracking });
   log("manapool ship " + params.id + " by " + user.username + ": " + (out.ok ? (out.alreadyDone ? "already shipped there" : "sent") : "not sent - " + out.error));
+  httpu.sendJson(res, 200, out);
+});
+
+/* Marks the order Processing ON MANAPOOL (#570), right after the browser
+   generates its pick ticket. Only an order Manapool still has as unfulfilled
+   is changed (orderShip.pushProcessing reads it fresh first). Same answer
+   shape as the ship push: a refusal is 200 { ok: false, error }. */
+route("POST", "/api/manapool/order/:id/processing", async ({ res, params, user, docOwner }) => {
+  const out = await orderShip.pushProcessing({ user, docOwner, orderId: params.id });
+  log("manapool processing " + params.id + " by " + user.username + ": " +
+    (out.ok ? (out.skipped ? "left alone (" + out.skipped + " there)" : "sent") : "not sent - " + out.error));
   httpu.sendJson(res, 200, out);
 });
 

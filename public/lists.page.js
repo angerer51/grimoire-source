@@ -326,7 +326,8 @@
           '<td><span class="pill' + (p.status === "picked" ? " type" : "") + '">' + G.esc(pickStatusText(p)) + "</span>" +
             (G.pickListIsShort(p) ? ' <span class="short-tag">short</span>' : "") +
             (G.pickListInHand(p) ? ' <span class="short-tag">' + G.pickListInHand(p).cards + " pulled</span>" : "") +
-            (G.pickOrderCancelled(p) ? ' <span class="short-tag">' + G.esc(G.pickOrderCancelled(p)) + " on Manapool</span>" : "") + "</td>" +
+            (G.pickOrderCancelled(p) ? ' <span class="short-tag">' + G.esc(G.pickOrderCancelled(p)) + " on Manapool</span>" : "") +
+            (G.manapoolProcessingFailed(p) && !mpProcSending.has(p.id) ? ' <span class="short-tag" title="Open the ticket to retry">not Processing on Manapool</span>' : "") + "</td>" +
           "<td>" + (p.status === "open" ? '<button class="small ghost pqDiscard"' + lockedAttrs(pickLockReason(p), "Discard this pick list") + ">" +
             UI.icon("x") + "</button>" : "") + "</td>";
         tr.querySelector(".pqPick").onclick = e => {
@@ -475,6 +476,7 @@
      among them sent (pushShipped). A ticket already shipped whose order
      wasn't sent ("not sent to Manapool") is only sent again. */
   const mpSending = new Set();
+  const mpProcSending = new Set();   // tickets whose Processing push is under way (#570)
   const retryable = p => G.manapoolShipFailed(p) && !mpSending.has(p.id);
   /* Which orders Manapool replaced or cancelled after their tickets were made
      (#489): asked when the page opens and right before Mark shipped. No answer
@@ -695,12 +697,171 @@
     return { sent: done.length - failed.length, failed };
   }
 
+  /* Generating a Manapool order's ticket marks the order Processing on
+     Manapool (#570). Called after the new tickets are saved, so a ticket is
+     always made whatever Manapool says. One request per order, a few at a
+     time (G.pushProcessingToManapool keeps each answer on its ticket), one
+     save and one toast for the lot. Counter sales and TCGplayer tickets
+     aren't Manapool orders and are left out. Retry sends failed ones again. */
+  async function pushProcessing(ids) {
+    const todo = meta.manapool ? ids.map(pickById).filter(p => G.isManapoolOrderTicket(p) && p.status !== "shipped" &&
+      !mpProcSending.has(p.id)).map(p => p.id) : [];
+    if (!todo.length) return { sent: 0, failed: [] };
+    for (const id of todo) mpProcSending.add(id);
+    renderPick();
+    const done = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < todo.length) {
+        const id = todo[next++];
+        const rec = await G.pushProcessingToManapool(id);
+        mpProcSending.delete(id);
+        if (rec) done.push({ id, rec });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, todo.length) }, worker));
+    // Orders shows what Manapool has now, as the server's cache does.
+    for (const { id, rec } of done) {
+      const p = pickById(id);
+      const order = rec.ok && p && orderOf(p);
+      if (!order) continue;
+      if (!rec.skipped) { if (G.orderIsOpen(order.status)) order.status = "processing"; }
+      else if (rec.skipped !== "released" && rec.skipped !== "unknown") order.status = rec.skipped;
+    }
+    // Not an Undo step: what Manapool was told can't be taken back from here.
+    G.persist("Mark Processing on Manapool", { undo: false });
+    renderPick();
+    renderOrders();
+    const failed = done.filter(d => !d.rec.ok);
+    return { sent: done.filter(d => d.rec.ok && !d.rec.skipped).length, failed };
+  }
+  // said: what the caller's own toast said, kept in front of a success.
+  async function pushProcessingAndSay(ids, said) {
+    const r = await pushProcessing(ids);
+    if (r.failed.length) {
+      const one = r.failed.length === 1;
+      UI.toast((one ? r.failed[0].id + "'s order wasn't marked Processing on Manapool: "
+        : r.failed.length + " orders weren't marked Processing on Manapool (") + r.failed[0].rec.error + (one ? "" : ")") +
+        " The ticket" + (one ? " was" : "s were") + " made anyway: open " + (one ? "it" : "one") + " and press Retry.", "err");
+    } else if (r.sent) {
+      UI.toast((said || "") + (r.sent === 1 ? "Marked Processing on Manapool." : r.sent + " orders marked Processing on Manapool."), "ok");
+    } else if (said) {
+      UI.toast(said.trim(), "ok");   // Manapool had them all past unfulfilled already: nothing sent
+    }
+    return r;
+  }
+  /* The ticket's line about Processing on Manapool, above its actions, until it ships. */
+  function renderMpProcessingNote(p) {
+    const box = $("pickMpNote");
+    if (!box) return;
+    const rec = p && p.manapoolProcessing;
+    if (!p || !G.isManapoolOrderTicket(p) || p.status === "shipped" || (!rec && !mpProcSending.has(p.id))) { box.innerHTML = ""; return; }
+    if (mpProcSending.has(p.id)) { box.innerHTML = '<div class="hint" style="margin-top:12px">Telling Manapool it\'s Processing…</div>'; return; }
+    if (!G.manapoolProcessingFailed(p)) {
+      box.innerHTML = '<div class="hint" style="margin-top:12px">' + G.esc(rec.skipped
+        ? "Manapool already had this order as " + G.mpSkippedWord(rec.skipped) + ", so it was left as it was."
+        : "Marked Processing on Manapool " + new Date(rec.at).toLocaleString() + ".") + "</div>";
+      return;
+    }
+    const others = G.pickLists().filter(x => x.id !== p.id && G.manapoolProcessingFailed(x) && !mpProcSending.has(x.id));
+    const why = String(rec.error || "no reason given").trim();
+    box.innerHTML =
+      '<div class="callout bad" style="margin-top:12px"><span class="cico">' + UI.icon("triangle-alert") + '</span><div class="cbody">' +
+        "<h3>Not marked Processing on Manapool</h3>" +
+        '<div class="hint" style="margin-top:0">' + G.esc("The ticket is fine, but Manapool wasn't told: " + why +
+          (/[.!?]$/.test(why) ? "" : ".")) + "</div>" +
+        '<div class="modal-actions" style="margin-top:8px">' +
+          '<button id="pickMpProcRetry" class="gold">' + UI.icon("refresh-cw") + " Retry</button>" +
+          (others.length ? '<button id="pickMpProcRetryAll">' + UI.icon("refresh-cw") + " Retry all " + (others.length + 1) + "</button>" : "") +
+          '<button id="pickMpProcOpen">' + UI.icon("external-link") + " Open in Manapool</button></div>" +
+      "</div></div>";
+    $("pickMpProcRetry").onclick = () => pushProcessingAndSay([p.id]);
+    if (others.length) $("pickMpProcRetryAll").onclick = () => pushProcessingAndSay([p.id].concat(others.map(x => x.id)));
+    $("pickMpProcOpen").onclick = () => window.open("https://manapool.com/seller/orders/" + encodeURIComponent(p.orderId), "_blank", "noopener");
+  }
+
   function goToWeighSelected() {
     const picks = selectedPicks().filter(shippable);
     if (!shippingOn() || picks.length !== 1) return;
     currentPickListId = picks[0].id;
     renderPick();
     $("pickStepper").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  /* ---- Print packing slips (#569, moved to the Orders tab in #573) ----
+     One slip per ticked order, in the order the Orders table lists them
+     (one the search or filter hides goes last). Desktop Grimoire prints straight to the
+     Packing slips printer; the website opens one print window holding them
+     all, each on its own sheet. The server finds each order in this
+     account's or a teammate's fetched orders and stamps it printed, so the
+     daily batch never prints it again. */
+  const SLIP_MAX = 40;   // the server's packingSlips.MAX_PER_BATCH
+  const SLIP_SKIPPED = {
+    notFetched: "not in Grimoire's fetched orders (press Fetch orders on the Orders tab first)",
+    cancelled: "cancelled or refunded on Mana Pool"
+  };
+  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+  async function printSelectedSlips() {
+    const btn = $("mpSlips");
+    const ticked = tickedOrders();
+    if (!ticked.length) { UI.toast("Tick one or more orders first.", "err"); return; }
+    if (ticked.length > SLIP_MAX) { UI.toast("Tick at most " + SLIP_MAX + " orders to print packing slips. Nothing was printed.", "err"); return; }
+    // On-screen row order (a column sort reorders the rows, not `orders`); hidden ones keep cached order, last.
+    const rowIds = [...$("mpBody").querySelectorAll(".mppick")].map(cb => cb.dataset.orderId);
+    const at = id => { const i = rowIds.indexOf(String(id)); return i < 0 ? rowIds.length : i; };
+    ticked.sort((a, b) => at(a.id) - at(b.id));
+    const hiddenTicked = ticked.filter(o => !shownOrderIds.has(o.id)).length;
+    if (hiddenTicked) {
+      const ok = await UI.confirmDialog(hiddenTicked + " of the " + ticked.length + " ticked orders " +
+        (hiddenTicked === 1 ? "is" : "are") + " hidden by your search or status filter. Print packing slips for all " +
+        ticked.length + " anyway?", { title: "Include hidden orders?" });
+      if (!ok) return;
+    }
+    const ids = ticked.map(o => String(o.id));
+    const labelOf = id => { const o = orders.find(x => String(x.id) === id); return "#" + String((o && o.label) || G.shortOrderId(id)).replace(/^#/, ""); };
+    // The website's window opens now, inside the click, or the browser blocks it.
+    let w = null;
+    if (!G.desktop) {
+      w = window.open("", "_blank");
+      if (!w) { UI.toast("Pop-up blocked - allow pop-ups for this site to print the packing slips.", "err"); return; }
+      w.document.write("<!DOCTYPE html><title>Packing slips</title><p style='font-family:Arial,sans-serif'>Getting the packing slips ready…</p>");
+    }
+    btn.disabled = true;
+    if (G.desktop) UI.toast("Sending " + plural(ids.length, "packing slip", "packing slips") + " to the printer…", "work");
+    let r;
+    try {
+      r = await G.api("/api/slips/many", { method: "POST", body: { ids, to: G.desktop ? "printer" : "window" } });
+    } catch (e) {
+      if (w) w.close();
+      UI.toast("Packing slips: " + e.message + " Nothing was printed.", "err");
+      updateOrderSelection();
+      return;
+    }
+    // The order's page says when its slip printed.
+    for (const x of r.printed) {
+      const o = orders.find(o => String(o.id) === x.id);
+      if (!o) continue;
+      Object.assign(o, { slipPrintedAt: x.slipPrintedAt, slipPrintedBy: x.slipPrintedBy, slipLastPrintedAt: x.slipLastPrintedAt });
+      if (expandedOrderId === o.id) drawOrderSlip(o);
+    }
+    if (w && r.html) {
+      w.document.open(); w.document.write(r.html); w.document.close(); w.focus();
+      // The slip's own fonts first, or the print shows a stand-in.
+      setTimeout(() => {
+        const fonts = w.document.fonts ? w.document.fonts.ready : Promise.resolve();
+        Promise.race([fonts, new Promise(res => setTimeout(res, 3000))]).then(() => { try { w.print(); } catch (e) { /* closed */ } });
+      }, 300);
+    } else if (w) w.close();
+    const n = r.printed.length;
+    const parts = [n ? plural(n, "packing slip", "packing slips") + (G.desktop ? " sent to the printer" : " ready to print")
+      : "No packing slip was printed"];
+    for (const why of Object.keys(SLIP_SKIPPED)) {
+      const list = r.skipped.filter(x => x.why === why);
+      if (list.length) parts.push("Skipped " + list.map(x => labelOf(x.id)).join(", ") + ": " + SLIP_SKIPPED[why]);
+    }
+    for (const x of r.failed) parts.push(labelOf(x.id) + " didn't print: " + x.error.replace(/\.$/, ""));
+    UI.toast(parts.join(". ") + ".", r.failed.length || !n ? "err" : "ok");
+    updateOrderSelection();
   }
 
   /* Discards an arbitrary open pick list by id - generalized from what used
@@ -1038,6 +1199,7 @@
      blocks. */
   function renderPickActions(p) {
     const box = $("pickActionArea");
+    renderMpProcessingNote(p);
     if (!p || !p.lines.length) { box.innerHTML = ""; return; }
 
     if (p.status === "open") {
@@ -2041,9 +2203,9 @@
   /* Manual, per-order pick-list generation - deliberately NOT automatic.
      Ensures the order's full detail is loaded first (the LIST endpoint never
      carries line items - see toggleOrder()'s note below, same issue), creates
-     a pick list scoped to just this order, and switches to it. No Manapool
-     call: their public API has no write endpoint for seller order status at
-     all (confirmed against the actual spec), so there's nothing to push.
+     a pick list scoped to just this order, and switches to it. Once it's
+     saved, the order is marked Processing on Manapool (#570, pushProcessing;
+     bulk generate does that once for its whole batch).
      G.ensureOrderPickList makes it once per order even when several buttons
      ask at the same time (#92). */
   async function generatePickList(order, opts) {
@@ -2091,8 +2253,11 @@
     if (!opts.silent) {
       G.persist("Generate " + pl.id + " for order " + (order.label || order.id));
       renderOrders();
-      UI.toast("Generated " + pl.id + " for order " + (order.label || order.id) + ".", "ok");
+      const telling = meta.manapool && G.isManapoolOrderTicket(pl);
+      const said = "Generated " + pl.id + " for order " + (order.label || order.id) + ".";
+      UI.toast(said + (telling ? " Telling Manapool…" : ""), "ok");
       openPickList(pl.id);
+      if (telling) await pushProcessingAndSay([pl.id], said + " ");
     }
     return pl;
   }
@@ -2137,12 +2302,13 @@
     $("mpBulkPick").disabled = true;
     let created = 0, reused = 0, failed = 0;
     let firstPl = null;
+    const madeIds = [];
     for (const o of picks) {
       const already = !!pickListForOrder(o.id);
       const pl = await generatePickList(o, { silent: true });
       if (!pl) failed++;
       else if (already) reused++;
-      else created++;
+      else { created++; madeIds.push(pl.id); }
       // Every list here is created with an orderId, so none of them ever
       // qualifies as the "orphan" currentPickList() falls back to - without
       // this, generating 3 at once left the Pick tab showing nothing at all
@@ -2161,8 +2327,11 @@
     if (failed) parts.push(failed + " failed to load.");
     if (skipped) parts.push("Skipped " + skipped + " finished order" + (skipped === 1 ? "" : "s") + ".");
     if (picks.length > 1 && firstPl) parts.push("Opening " + firstPl.id + " - find the rest from the Orders tab.");
-    UI.toast(parts.join(" "), failed && !created ? "err" : "ok");
+    const telling = meta.manapool && madeIds.some(id => G.isManapoolOrderTicket(pickById(id)));
+    UI.toast(parts.join(" ") + (telling ? " Telling Manapool…" : ""), failed && !created ? "err" : "ok");
     if (firstPl) openPickList(firstPl.id); else renderPick();
+    // One request per new ticket's order, one toast for the lot (#570).
+    if (telling) await pushProcessingAndSay(madeIds, parts.join(" ") + " ");
   }
 
   function renderOrders() {
@@ -2312,6 +2481,7 @@
     const hidden = ticked.filter(o => !shownOrderIds.has(o.id)).length;
     $("mpSel").textContent = ticked.length
       ? ticked.length + " ticked" + (hidden ? " · " + hidden + " hidden by the search or status filter" : "") : "";
+    $("mpSlips").disabled = !ticked.length;
     $("mpAll").checked = shownOrderIds.size > 0 && [...shownOrderIds].every(id => selectedOrderIds.has(id));
   }
 
@@ -2422,13 +2592,14 @@
   function drawOrderSlip(o) {
     const btn = $("odSlip");
     if (!btn) return;
-    btn.hidden = !(G.desktop && G.isAdmin);
-    if (btn.hidden) return;
-    $("odSlipLabel").textContent = o.slipPrintedAt ? "Reprint slip" : "Print slip";
+    // When it printed shows for everyone: the website prints from the pick queue too (#569).
     const when = o.slipLastPrintedAt || o.slipPrintedAt;
     $("odSlipNote").hidden = !when;
     $("odSlipNote").textContent = when ? "Packing slip printed " + new Date(when).toLocaleString() +
       (o.slipPrintedBy === "batch" && !o.slipLastPrintedAt ? " (by itself)" : "") + "." : "";
+    btn.hidden = !(G.desktop && G.isAdmin);
+    if (btn.hidden) return;
+    $("odSlipLabel").textContent = o.slipPrintedAt ? "Reprint slip" : "Print slip";
     btn.onclick = async () => {
       btn.disabled = true;
       try {
@@ -2606,6 +2777,7 @@
     };
     $("mpSearch").addEventListener("input", renderOrders);
     $("mpBulkPick").onclick = generateSelectedOrderPickLists;
+    $("mpSlips").onclick = printSelectedSlips;
 
     G.on("change", () => {
       renderPickCount();

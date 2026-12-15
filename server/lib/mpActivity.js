@@ -44,6 +44,7 @@ const ACTIONS = {
   "orders:GET": () => "Read your orders",
   "order:GET": () => "Read an order",
   "orderFulfillment:PUT": () => "Marked an order shipped",
+  "orderFulfillment:PUT:processing": () => "Marked an order processing",
   "buyerOrders:GET": () => "Read your purchases",
   "buyerOrder:GET": () => "Read a purchase",
   "buyerReceived:POST": () => "Marked a purchase received",
@@ -72,9 +73,12 @@ function quietWord(action, result) {
   return q ? QUIET_WORDS[q] : "";
 }
 
-function actionKey(pathKey, method) {
+/* variant: an optional third part, for one call that does two different
+   things (the fulfillment PUT marks an order shipped or processing, #570). */
+function actionKey(pathKey, method, variant) {
   const m = String(method || "GET").toUpperCase();
   const k = pathKey + ":" + m;
+  if (variant && ACTIONS[k + ":" + variant]) return k + ":" + variant;
   if (ACTIONS[k]) return k;
   return m === "GET" ? "other:GET" : "other:SEND";
 }
