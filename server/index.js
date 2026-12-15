@@ -62,8 +62,6 @@ const feed = require("./lib/feed");
 const updates = require("./lib/updates");
 const move = require("./lib/move");
 const backup = require("./lib/backup");
-const shutdown = require("./lib/shutdown");
-const shutdownNotice = require("./lib/shutdownNotice");
 const packingSlips = require("./lib/packingSlips");
 const slipPrinter = require("./lib/slipPrinter");
 const slipBins = require("./lib/slipBins");
@@ -76,7 +74,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.15-05";
+const VERSION = "2026.12.15-06";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -217,10 +215,6 @@ function match(method, pathname) {
 /* Pages that need a session. Everything under public/ is listed here rather than
    guessed, so adding a page cannot accidentally publish it. */
 const PUBLIC_PAGES = new Set(["/welcome.html", "/login.html", "/business.html", "/favicon.ico", "/robots.txt"]);
-/* #237: a signed-out visit to the site's front door shows the public landing
-   page instead of the sign-in form. Only these two paths: a deep link to any
-   other app page still goes to sign-in with ?next= so it lands back there. */
-const LANDING_PATHS = new Set(["/", "/index.html"]);
 const APP_PAGES = new Set([
   "/", "/index.html", "/help.html", "/receive.html", "/receive-sealed.html", "/inventory.html", "/sealed.html", "/locations.html",
   "/putaway.html", "/cycle-count.html", "/listings.html", "/movers.html", "/stats.html", "/lists.html", "/deck-list.html", "/audit-log.html", "/settings.html",
@@ -414,11 +408,6 @@ async function handle(req, res) {
     res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
   }
 
-  // #551: once the hosted site has closed (server/lib/shutdown.js), only the
-  // resource site, the feed (above) and /api/meta answer. Before any cookie,
-  // kiosk or session is read.
-  if (shutdown.isClosed(CFG)) { await serveClosed(req, res, url, pathname, method); return; }
-
   // A kiosk session (#433, server/lib/kiosk.js), re-checked on every request
   // that carries its cookie. Deny by default: it reaches only the routes
   // marked { kiosk: true } and the kiosk's own page, whatever else the
@@ -507,12 +496,17 @@ async function handle(req, res) {
   if (isKioskPage && !kiosk) { httpu.redirect(res, "/login.html"); return; }
 
   const isAppPage = APP_PAGES.has(pathname);
+  // #574: signed out, the hosted site's bare front door (/) is the resource
+  // site's home page (Use it online / Download it), served right there.
+  // Every other app page, /index.html (the installed app's start) included,
+  // goes to sign-in with ?next= so it lands back there. Desktop mode (#519)
+  // has no front page: / goes to sign-in too.
+  let front = false;
   if (isAppPage) {
     const user = await auth.userFromRequest(req, CFG);
     if (!user) {
-      // Desktop mode (#519) has no public landing page: straight to sign-in.
-      httpu.redirect(res, LANDING_PATHS.has(pathname) && !desktop.on() ? "/welcome.html" : "/login.html?next=" + encodeURIComponent(pathname + url.search));
-      return;
+      if (pathname === "/" && !desktop.on()) front = true;
+      else { httpu.redirect(res, "/login.html?next=" + encodeURIComponent(pathname + url.search)); return; }
     }
   }
   if (pathname.endsWith(".html") && !isAppPage && !isKioskPage && !isSite && !PUBLIC_PAGES.has(pathname)) {
@@ -520,42 +514,11 @@ async function handle(req, res) {
     return;
   }
 
-  const target = (pathname === "/") ? "/index.html" : (pathname === "/rf/") ? "/rf/index.html" : (pathname === "/site/") ? "/site/index.html" : (PAGE_ALIASES[pathname] || pathname);
+  const target = front || pathname === "/site/" ? "/site/index.html" : (pathname === "/") ? "/index.html" : (pathname === "/rf/") ? "/rf/index.html" : (PAGE_ALIASES[pathname] || pathname);
   // The site's guides may embed a YouTube video (no cookies until played); the app itself never frames anything.
-  const siteCsp = isSite ? { headers: { "Content-Security-Policy": httpu.SECURITY_HEADERS["Content-Security-Policy"] + "; frame-src https://www.youtube-nocookie.com" } } : undefined;
+  const siteCsp = isSite || front ? { headers: { "Content-Security-Policy": httpu.SECURITY_HEADERS["Content-Security-Policy"] + "; frame-src https://www.youtube-nocookie.com" } } : undefined;
   const served = await httpu.serveStatic(req, res, PUBLIC, target, siteCsp);
   if (!served) {
-    if (pathname === "/favicon.ico") { httpu.sendRaw(res, 204, { "Content-Length": 0 }, null); return; }
-    httpu.sendText(res, 404, "Not found: " + pathname);
-  }
-}
-
-/* handle() once the hosted site has closed (#551, server/lib/shutdown.js):
-   the resource site at / and /site/, without #550's noindex; GET /api/meta
-   as if signed out; scripts, styles and images (no account data in them).
-   Every app page, the sign-in page included, goes to /; every other API
-   gets the plain closed message. */
-async function serveClosed(req, res, url, pathname, method) {
-  if (pathname.startsWith("/api/")) {
-    const hit = shutdown.openWhenClosed(method, pathname) && match(method, pathname);
-    if (hit) { await hit.r.handler({ req, res, url, params: hit.params, user: null, docOwner: null, kiosk: null }); return; }
-    httpu.sendJson(res, shutdown.CLOSED_STATUS, { error: shutdown.closedMessage(CFG), closed: true });
-    return;
-  }
-  if (method !== "GET" && method !== "HEAD") { httpu.sendError(res, 405, "Method not allowed"); return; }
-  if (pathname === "/site") { httpu.redirect(res, "/site/"); return; }
-  const front = pathname === "/" || pathname === "/index.html";
-  const isSite = front || pathname === "/site/" || pathname.startsWith("/site/");
-  if (!isSite && (pathname.endsWith(".html") || pathname.endsWith("/") || pathname === "/rf" || PAGE_ALIASES[pathname])) {
-    httpu.redirect(res, "/"); return;
-  }
-  if (!front && pathname !== "/site/" && !httpu.isCanonicalStaticPath(pathname)) { httpu.sendError(res, 404, "Not found"); return; }
-  const target = front || pathname === "/site/" ? "/site/index.html" : pathname;
-  const opts = isSite ? {
-    headers: { "Content-Security-Policy": httpu.SECURITY_HEADERS["Content-Security-Policy"] + "; frame-src https://www.youtube-nocookie.com" },
-    transform: shutdown.dropNoindex, etagTag: "closed"
-  } : undefined;
-  if (!(await httpu.serveStatic(req, res, PUBLIC, target, opts))) {
     if (pathname === "/favicon.ico") { httpu.sendRaw(res, 204, { "Content-Length": 0 }, null); return; }
     httpu.sendText(res, 404, "Not found: " + pathname);
   }
@@ -628,8 +591,7 @@ route("GET", "/api/meta", async ({ req, res }) => {
   const mem = process.memoryUsage();
   // #161: signed out, only what the sign-in page and the restart banner
   // need (server/lib/meta.js). No cookie means no session read at all.
-  // #551: once the site has closed, nobody is signed in any more.
-  const signedIn = !shutdown.isClosed(CFG) && !!(await auth.userFromRequest(req, CFG));
+  const signedIn = !!(await auth.userFromRequest(req, CFG));
   httpu.sendJson(res, 200, meta.forViewer({
     app: "Grimoire", version: VERSION, source: SOURCE_URL,
     registration: CFG.registration,
@@ -641,8 +603,6 @@ route("GET", "/api/meta", async ({ req, res }) => {
     desktop: desktop.on(),
     // #519: the owner's password recovery works only in a browser on the PC itself.
     recoverHere: desktop.on() && desktop.isLocalRequest(req),
-    // #551: the hosted site's closing day and the days left, or null.
-    hostedShutdown: shutdown.info(CFG),
     // BACKLOG.md #61: this doubles as the app's /health endpoint - already
     // what every page polls and what CLAUDE.md's own restart-verification
     // curl check uses, so a process alive long enough to answer with a
@@ -832,12 +792,7 @@ route("POST", "/api/auth/register", async ({ req, res }) => {
   const refuse = (status, list) => httpu.sendError(res, status, list.join(" "), { problems: list });
 
   if (!first) {
-    if (CFG.registration === "closed") {
-      httpu.sendError(res, 403, shutdown.dateOf(CFG)
-        ? "Sign-ups are closed: Grimoire's website closes on " + shutdown.longDate(shutdown.dateOf(CFG)) + ". Grimoire runs on your own computer instead: see /site/."
-        : "Sign-ups are closed right now.");
-      return;
-    }
+    if (CFG.registration === "closed") { httpu.sendError(res, 403, "Sign-ups are closed right now."); return; }
     // Open mode honours a code that is sent too (#135), through this same
     // consume, throttle and org re-check; only a blank code skips it there.
     if (auth.signupRedeemsInvite(CFG.registration, body.invite)) {
@@ -1157,8 +1112,6 @@ route("POST", "/api/invite-requests", async ({ req, res }) => {
    the invite request above; nobody is emailed. It waits in Admin -> Invites
    tagged business, for the admin to get in touch and mark it handled. */
 route("POST", "/api/business-enquiries", async ({ req, res }) => {
-  // #551: not while the hosted site is closing.
-  if (shutdown.dateOf(CFG)) { httpu.sendError(res, 404, "Grimoire's website closes on " + shutdown.longDate(shutdown.dateOf(CFG)) + " and isn't taking new requests."); return; }
   await takeRequest(req, res, "business");
 }, { open: true });
 
@@ -2145,7 +2098,7 @@ function githubSyncMinutes() {
   return Number.isFinite(n) && n >= 1 ? n : 0;
 }
 async function runGithubSync() {
-  if (githubSyncRunning || shutdown.isClosed(CFG)) return; // #551: no ticket mail once the site has closed
+  if (githubSyncRunning) return;
   githubSyncRunning = true;
   try {
     const out = await github.syncTickets({
@@ -4464,36 +4417,9 @@ function jobHour(v) {
   return Number(v);
 }
 
-/* #551: the one email about the hosted site closing (server/lib/
-   shutdownNotice.js), started from each job tick but not waited for. Does
-   nothing without config.json's hostedShutdown, or once the site has closed;
-   not a jobs.json job: who has been told is kept per account in
-   migrations.json, so a restart never emails anyone twice. */
-let shutdownNoticeBusy = false;
-let shutdownNoticeSkip = "";
-function startShutdownNotice() {
-  if (shutdownNoticeBusy || shutdown.phase(CFG) !== "notice") return;
-  shutdownNoticeBusy = true;
-  shutdownNotice.announceOnce({
-    mailer, cfg: CFG, log, enabled: !(CFG.announcements && CFG.announcements.enabled === false)
-  }).then(r => {
-    if (!r) return;
-    if (r.skipped) { if (r.skipped !== shutdownNoticeSkip) log("closing-notice email: not sent - " + r.skipped); shutdownNoticeSkip = r.skipped; return; }
-    log("closing-notice email: " + r.sent + " sent of " + r.recipients + " account(s)" + (r.already ? ", " + r.already + " already done" : "") +
-      (r.unsure ? ", " + r.unsure + " timed out (not retried)" : "") +
-      (r.failed ? ", " + r.failed + " failed" + (r.tries >= shutdownNotice.MAX_TRIES ? " (gave up after " + r.tries + " tries)" : " (tried again in an hour)") : ""));
-  }).catch(e => log("closing-notice email failed (tried again next tick): " + e.message))
-    .finally(() => { shutdownNoticeBusy = false; });
-}
-
 async function runDueJobs() {
   const jobs = await store.readJobs();
   const day = prices.today();
-  // #551 (server/lib/shutdown.js): once the hosted site has closed, the jobs
-  // that write to accounts or email people stop; the card, price and sales
-  // jobs keep the data feed (#520) fed.
-  const closed = shutdown.isClosed(CFG);
-  startShutdownNotice();
 
   const cardHour = jobHour((CFG.cards || {}).refreshHourLocal);
   // A desktop copy with the data feed on (#520) rebuilds its card index in
@@ -4564,7 +4490,7 @@ async function runDueJobs() {
   // opt-in and listedQty-gated; this isn't). Without this, `price` only
   // ever changed when someone clicked "Refresh prices", which could sit
   // stale for weeks and drift from the Movers tab's always-current numbers.
-  if (Number.isFinite(priceHour) && now.getHours() >= priceHour && jobs.rowPricesDay !== day && cards.ready && !closed) {
+  if (Number.isFinite(priceHour) && now.getHours() >= priceHour && jobs.rowPricesDay !== day && cards.ready) {
     jobs.rowPricesDay = day;
     await store.writeJobs(jobs);
     log("[job] daily inventory row price refresh");
@@ -4630,9 +4556,7 @@ async function runDueJobs() {
   // Per-user, unlike the two jobs above - each account has its own rules and
   // its own schedule, checked against bookkeeping in that user's prefs.json
   // rather than the single global jobs.json.
-  if (!closed) {
-    try { await mpActivity.asJob("Price changes", () => priceRules.runDue(auth, orgs)); } catch (e) { log("[job] bulk price schedule failed: " + e.message); }
-  }
+  try { await mpActivity.asJob("Price changes", () => priceRules.runDue(auth, orgs)); } catch (e) { log("[job] bulk price schedule failed: " + e.message); }
 
   // Daily digest email (server/lib/digest.js) - gated on jobs.pricesDay, so
   // it waits for today's MTGJSON price snapshot (mtgjsonHourLocal/Minute,
@@ -4642,7 +4566,7 @@ async function runDueJobs() {
   // stop the job entirely without touching anyone's subscription.
   const digestCfg = CFG.digest || {};
   const digestHour = digestCfg.hourLocal === undefined ? 7 : jobHour(digestCfg.hourLocal);
-  if (Number.isFinite(digestHour) && now.getHours() >= digestHour && jobs.digestDay !== day && jobs.pricesDay === day && !closed) {
+  if (Number.isFinite(digestHour) && now.getHours() >= digestHour && jobs.digestDay !== day && jobs.pricesDay === day) {
     jobs.digestDay = day;
     await store.writeJobs(jobs);
     log("[job] daily digest email");
@@ -4660,7 +4584,7 @@ async function runDueJobs() {
   // hourLocal (default 0 = as soon as prices are in); null/"off" stops it.
   const notifyCfg = CFG.notifications || {};
   const notifyHour = notifyCfg.hourLocal === undefined ? 0 : jobHour(notifyCfg.hourLocal);
-  if (Number.isFinite(notifyHour) && now.getHours() >= notifyHour && jobs.notifyDay !== day && jobs.pricesDay === day && cards.ready && !closed) {
+  if (Number.isFinite(notifyHour) && now.getHours() >= notifyHour && jobs.notifyDay !== day && jobs.pricesDay === day && cards.ready) {
     const prevDay = jobs.notifyDay || null;
     jobs.notifyDay = day;
     await store.writeJobs(jobs);
@@ -4882,11 +4806,6 @@ async function main() {
   const dataDir = store.init(CFG);
   slipPrinter.init({ workDir: store.p("tmp") });
   log("data directory: " + dataDir);
-  // #551 (server/lib/shutdown.js): with the hosted site's closing day set,
-  // sign-ups (invite codes included) and invite requests close for the whole
-  // notice, and after.
-  if (shutdown.problem(CFG)) log("hosted shutdown: " + shutdown.problem(CFG));
-  if (shutdown.dateOf(CFG)) CFG.registration = "closed";
 
   if (hasArg("--where")) {
     console.log(dataDir);
@@ -5058,9 +4977,6 @@ async function main() {
   listenWithRetry(server, CFG.port, CFG.host, () => {
     log("Grimoire " + VERSION + " listening on http://" + (CFG.host === "0.0.0.0" ? "localhost" : CFG.host) + ":" + CFG.port);
     log("registration mode: " + CFG.registration);
-    const sd = shutdown.info(CFG);
-    if (sd) log("hosted shutdown: " + (sd.phase === "closed" ? "CLOSED since " + sd.label + " - only the resource site, the data feed and /api/meta answer"
-      : "the site closes on " + sd.label + " (" + sd.daysLeft + " day(s) left); the banner is up and sign-ups are closed"));
     if (!cards.ready) log("card database still loading - autocomplete will be thin until it finishes");
   });
 
@@ -5070,8 +4986,7 @@ async function main() {
   // #499: once the grace week is over, the old pasted Mana Pool tokens are
   // deleted (once; nothing can save a new one). Not a daily job and sends no
   // email: a no-op until the cut-off, and after its one sweep.
-  // #551: not once the hosted site has closed (it writes to accounts).
-  const sweepMp = () => shutdown.isClosed(CFG) ? Promise.resolve() : mpAuth.sweepLegacy(() => auth.listUsers({ withDisabled: true }))
+  const sweepMp = () => mpAuth.sweepLegacy(() => auth.listUsers({ withDisabled: true }))
     .catch(e => log("Mana Pool old-token sweep failed: " + e.message));
   sweepMp();
   setInterval(sweepMp, 60 * 60 * 1000).unref();

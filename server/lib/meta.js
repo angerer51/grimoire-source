@@ -19,7 +19,6 @@ function forViewer(full, signedIn) {
     app: full.app, version: full.version, source: full.source,
     registration: full.registration, firstRun: full.firstRun,
     manapool: full.manapool, shipping: full.shipping, desktop: full.desktop, recoverHere: full.recoverHere,
-    hostedShutdown: full.hostedShutdown || null,
     restart: full.restart ? (full.restart.stop ? { at: full.restart.at, stop: true } : { at: full.restart.at }) : null
   };
 }

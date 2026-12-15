@@ -362,11 +362,7 @@ async function serveHtml(req, res, root, full, st, opts) {
   try { raw = await fsp.readFile(full, "utf8"); }
   catch (e) { sendError(res, 500, "Could not read " + path.basename(full)); return true; }
 
-  // opts.transform (#551): a last change to the page's text (the resource
-  // site losing its noindex once it is the front page); opts.etagTag keeps
-  // the two versions' ETags apart.
-  const versionParts = [String(Math.floor(st.mtimeMs))].concat(o.etagTag ? [o.etagTag] : []);
-  if (typeof o.transform === "function") raw = o.transform(raw);
+  const versionParts = [String(Math.floor(st.mtimeMs))];
   const html = raw.replace(ASSET_REF_RE, (m, pre, assetPath, post) => {
     let v = 0;
     try { v = Math.floor(fs.statSync(path.join(root, assetPath.replace(/^\/+/, ""))).mtimeMs); } catch (e) {}

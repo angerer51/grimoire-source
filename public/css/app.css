@@ -1882,17 +1882,6 @@ body.kiosk{display:block;font-size:16px}
   background:#2a1a0e;color:#f6a777;font-family:var(--mono);font-weight:500;
   border-bottom:1px solid var(--gold-dim);
 }
-/* #551: the hosted site's closing notice (ui.js shutdownBanner), a sticky
-   strip in .callout.warn's colours. */
-.shutdown-banner{
-  display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;
-  padding:8px 14px;font-size:13px;line-height:1.45;color:var(--text);
-  background:var(--panel2);border-bottom:1px solid var(--line-soft);border-top:2px solid var(--warn);
-}
-.shutdown-banner[hidden]{display:none}
-.shutdown-banner .ic{color:var(--warn);vertical-align:-2px}
-.shutdown-banner a{font-weight:600;white-space:nowrap}
-@media (max-width:640px){.shutdown-banner{font-size:12px;padding:6px 10px;justify-content:flex-start}}
 .page-loading{
   position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
   background:var(--bg);color:var(--muted);font-size:13px;

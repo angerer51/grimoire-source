@@ -3,9 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Run Grimoire on your own computer · Grimoire</title>
-<meta name="description" content="Grimoire keeps your Magic: The Gathering collection and your card shop's stock on your own computer. Download it and follow the step-by-step guides.">
-<meta name="robots" content="noindex">
+<title>Grimoire · Your Magic: The Gathering collection, online or on your own computer</title>
+<meta name="description" content="Grimoire keeps your Magic: The Gathering collection and your card shop's stock in one place. Use it online, or download it and keep everything on your own computer.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='2' fill='%23151617'/><rect x='8' y='5' width='17' height='22' rx='1.5' fill='%231d1e21' stroke='%23f26b1d' stroke-width='2'/><path d='M18.6 11.4l3.4 4.6-3.4 4.6-3.4-4.6z' fill='%23f26b1d'/></svg>">
 <meta name="theme-color" content="#151617">
 <link rel="stylesheet" href="/css/app.css">
@@ -32,7 +31,7 @@
       <li><a href="/site/" aria-current="page">Home</a></li>
       <li><a href="/site/install.html">Install</a></li>
       <li><a href="/site/first-setup.html">First-time setup</a></li>
-      <li><a href="/site/moving.html">Moving from the website</a></li>
+      <li><a href="/site/moving.html">Moving to the download</a></li>
       <li><a href="/site/mana-pool.html">Mana Pool</a></li>
       <li><a href="/site/phones.html">Phones</a></li>
       <li><a href="/site/backups.html">Backups</a></li>
@@ -45,15 +44,26 @@
   <img class="s-cover" src="/img/grimoire-cover.webp" width="2400" height="600" alt="Grimoire: a home for your Magic: The Gathering collection. Inventory, price history, putaway and trades.">
 <main class="s-main">
   <h1>Grimoire</h1>
-  <p class="s-lead">Grimoire keeps your Magic: The Gathering cards in one place: what you have, what it's worth, which box or binder it's in, and, for a shop, your Mana Pool orders and picking on phones. It runs on your own computer, so your collection, your accounts and your Mana Pool token stay with you.</p>
-  <div class="s-actions"><a class="s-btn gold" href="https://github.com/angerer51/grimoire-source/releases/latest" rel="noopener noreferrer">Download for Windows</a><a class="s-btn" href="/site/install.html">How to install it</a></div>
-  <p class="s-small">Windows. Free. On a Mac or Linux, <a href="#mac-linux">see below</a>.</p>
+  <p class="s-lead">Grimoire keeps your Magic: The Gathering cards in one place: what you have, what it's worth, which box or binder it's in, and, for a shop, your Mana Pool orders and picking on phones. Use it online, or download it to your own computer.</p>
+  <!-- #574: two ways in, of equal weight (so neither button is orange). -->
+  <div class="s-choices">
+    <section class="s-choice" aria-labelledby="choiceOnline">
+      <h2 id="choiceOnline">Use it online</h2>
+      <p>Sign in from any browser, with nothing to install. Your data lives on Grimoire's server, which Grimoire's owner runs and can see.<!-- #514: once its data policy page lands, link it after this sentence. --></p>
+      <a class="s-btn" href="/login.html">Open Grimoire online</a>
+    </section>
+    <section class="s-choice" aria-labelledby="choiceDownload">
+      <h2 id="choiceDownload">Download it</h2>
+      <p>Grimoire runs on your own computer, and your data stays there. Free, for Windows (<a href="/site/install.html">how to install it</a>). On a Mac or Linux, <a href="#mac-linux">see below</a>.</p>
+      <a class="s-btn" href="https://github.com/angerer51/grimoire-source/releases/latest" rel="noopener noreferrer">Download for Windows</a>
+    </section>
+  </div>
 
   <h2>Guides</h2>
   <ul class="s-guides">
     <li><a href="/site/install.html"><b>Install Grimoire</b><span>Download it, get past the Windows warning, open it.</span></a></li>
     <li><a href="/site/first-setup.html"><b>First-time setup</b><span>Make your account and answer the setup questions.</span></a></li>
-    <li><a href="/site/moving.html"><b>Moving from the website</b><span>Bring everything over from grimoire-tracker.com in one file.</span></a></li>
+    <li><a href="/site/moving.html"><b>Moving to the download</b><span>Using it online and want it on your own computer? Bring everything over in one file.</span></a></li>
     <li><a href="/site/mana-pool.html"><b>Connect Mana Pool</b><span>Your access token, and where it goes.</span></a></li>
     <li><a href="/site/phones.html"><b>Phones on your Wi-Fi</b><span>Warehouse Mode for picking and putting away on the floor.</span></a></li>
     <li><a href="/site/backups.html"><b>Backups</b><span>Automatic copies to a USB drive or a cloud folder you already have.</span></a></li>
