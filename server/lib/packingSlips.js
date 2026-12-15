@@ -8,7 +8,10 @@
 
    - What the slip looks like is slipDesigns.js (#577): each account picks a
      paper size and one of nine designs in Settings, Window envelope (#567)
-     unless it chose another, and every print path below uses it.
+     unless it chose another, and every print path below uses it. #578:
+     Half sheet prints two orders to a job, paired on Letter sheets (jobsOf,
+     sheetsOf; an odd one out alone, its bottom half blank); a 4 x 6 label
+     prints on the printer's own 4 x 6 paper (slipPrinter.pickPaper).
    - Settings live in the account's prefs (slipPrint), the last batch in
      prefs.slipPrintRun. A batch is due when the most recent batch time is
      later than the last batch's start (or the switch going on): a PC that
@@ -151,36 +154,64 @@ function printable(o) {
 
 /* ------------------------------ The slip ------------------------------ */
 
+/* The paper size settings print on (#578): its id, Letter when unknown. */
+const sizeIdOf = s => designs.sizeOf(s && s.size) ? s.size : designs.DEFAULT_SIZE;
+
+/* Orders into print jobs (#578), in the order given: two half-sheet orders
+   share a job, their halves two to a Letter sheet one above the other; an
+   order at any other size is a job of its own. An odd half-sheet order out
+   is a job alone, its last sheet's lower half blank. entries: [{ order,
+   settings, ... }]; answers [[entry, entry?], ...]. */
+function jobsOf(entries) {
+  const jobs = [];
+  let half = null;
+  for (const e of entries || []) {
+    if (sizeIdOf(e.settings) !== "half") { jobs.push([e]); continue; }
+    if (half) { half.push(e); half = null; } else { half = [e]; jobs.push(half); }
+  }
+  return jobs;
+}
+
+/* One job's sheets as HTML: each order's sheets in turn; half sheets paired
+   onto Letter sheets. */
+function sheetsOf(job) {
+  const pages = job.flatMap(e => slipPages(e.order, e.settings));
+  return sizeIdOf(job[0] && job[0].settings) === "half" ? designs.pairHalves(pages) : pages;
+}
+
 /* A whole HTML document holding one sheet (what headless Edge photographs).
-   opts: { fontDir, design }. */
+   opts: { fontDir, designs: [design ids], size }. */
 function pageDocument(sheetHtml, opts) {
+  opts = opts || {};
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Packing slip</title><style>' +
-    designs.fontCss(opts && opts.fontDir) + designs.slipCss([opts && opts.design]) + "</style></head><body>" + sheetHtml + "</body></html>";
+    designs.fontCss(opts.fontDir) + designs.slipCss(opts.designs || [opts.design], opts.size) + "</style></head><body>" + sheetHtml + "</body></html>";
 }
 
 /* Several orders' slips as one document for the browser's print window
-   (#569, the website): every sheet of every order, each on its own Letter
-   page, from the same slipPages() and CSS the PC's printer gets, so the two
+   (#569, the website): every sheet of every order, each on its own page,
+   from the same jobs, slipPages() and CSS the PC's printer gets, so the two
    can't drift. entries: [{ order, settings }] (the store name, return
-   address, design and the rest each prints with). The sheet is a pixel
-   under 11 in on paper so a rounding browser never spills a blank page
-   between slips. */
+   address, size, design and the rest each prints with). A Letter or half
+   sheet goes on a Letter page, a 4x6 label on a 4x6 page (a named @page, so
+   one document can hold both). A sheet is a pixel short on paper so a
+   rounding browser never spills a blank page between slips. */
 function printDocument(entries, opts) {
-  const sheets = [];
-  for (const e of entries || []) sheets.push(...slipPages(e.order, e.settings));
+  const sheets = jobsOf(entries).flatMap(sheetsOf);
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Packing slips</title><style>' +
     designs.fontCss(null, (opts && opts.fontUrl) || "/fonts/") + designs.slipCss((entries || []).map(e => e.settings && e.settings.design)) +
-    ".pg{break-after:page;page-break-after:always}.pg:last-child{break-after:auto;page-break-after:auto}" +
-    "@media print{.pg{height:1055px}}@media screen{html,body{background:#ccc}.pg{margin:16px auto}}" +
+    "body>*{break-after:page;page-break-after:always}body>:last-child{break-after:auto;page-break-after:auto}" +
+    "@media print{body>.pg,body>.sheet2{height:1055px}body>.pg.sz-label4x6{height:575px}}" +
+    "@media screen{html,body{background:#ccc}body>*{margin:16px auto}}" +
     "</style></head><body>" + sheets.join("") + "</body></html>";
 }
 
-/* Settings' preview (#577): the first sheet of the sample order in a
-   design, with the styles it needs, for the page to draw in a box of its
-   own. Fonts are the page's own. */
+/* Settings' preview (#577): the first sheet of the sample order in a size
+   and design (a half sheet on its own), with the styles it needs, for the
+   page to draw in a box of its own. Fonts are the page's own. */
 function preview(settings) {
   const s = Object.assign({}, settings, sampleExtras());
-  return { css: designs.slipCss([s.design]), html: slipPages(sampleOrder(), s)[0] };
+  const z = designs.sizeOf(sizeIdOf(s));
+  return { css: designs.slipCss([s.design]), html: slipPages(sampleOrder(), s)[0], size: z.id, width: z.width, height: z.height };
 }
 
 
@@ -213,20 +244,27 @@ let busy = false;
 let stopping = false;
 let current = null;   // the batch running now, a promise
 
-/* Print one order: its sheets through printer.printSheets(). Throws with a
-   plain message when it couldn't. */
-async function printOrder(order, settings, printer, opts) {
-  const sheets = slipPages(order, settings).map(h => pageDocument(h, Object.assign({}, opts, { design: settings.design })));
-  await printer.printSheets(settings.printer, sheets, "Packing slip " + (order.label || order.id));
+/* Print one job (jobsOf: one order, or two on half sheets) through
+   printer.printSheets() as one print job, on the first order's printer and
+   at its paper size. Throws with a plain message when it couldn't. */
+async function printJob(job, printer, opts) {
+  const size = sizeIdOf(job[0].settings);
+  const sheets = sheetsOf(job).map(h => pageDocument(h, Object.assign({}, opts, { designs: job.map(e => e.settings.design), size })));
+  await printer.printSheets(job[0].settings.printer, sheets, "Packing slip " + job.map(e => e.order.label || e.order.id).join(" + "), { size });
   return sheets.length;
+}
+/* Print one order on its own (the test slip, Print slip on an order). */
+function printOrder(order, settings, printer, opts) {
+  return printJob([{ order, settings }], printer, opts);
 }
 
 /* Slips for orders picked by hand (#569: the tickets ticked on Order
    Fulfillment's pick queue), in the order given. deps: { ids, find(id) ->
    { holderId, order } | null (the orders cache that has it), settingsFor(
    holderId), detail(holderId, id) -> the order fresh from Mana Pool,
-   cancelled(status), print(order, settings) (desktop: to the printer; left
-   out: the slips are gathered for the browser's print window), stamp(
+   cancelled(status), print(job) (desktop: one print job to the printer,
+   job being jobsOf's [{ order, settings }, ...]; left out: the slips are
+   gathered for the browser's print window), stamp(
    holderId, id, at) -> the order's stamps, slipInfo() -> (order -> what
    the server looked up for it: bins, ticket, setName, site; #577) }. One
    order failing never stops the rest. Resolves { printed: [{ id, label, ...stamps }], skipped: [{ id,
@@ -234,6 +272,7 @@ async function printOrder(order, settings, printer, opts) {
    entries: [{ order, settings }] for printDocument() }. */
 async function printMany(deps) {
   const out = { printed: [], skipped: [], failed: [], entries: [] };
+  const ready = [];
   let infoFor = null;
   for (const id of deps.ids) {
     const hit = await deps.find(id);
@@ -249,14 +288,21 @@ async function printMany(deps) {
     }
     if (!infoFor && deps.slipInfo) infoFor = await deps.slipInfo();
     const settings = Object.assign({}, await deps.settingsFor(hit.holderId), infoFor ? infoFor(order) : {});
+    ready.push({ id, label: String(order.label || label), holderId: hit.holderId, order, settings });
+  }
+  // #578: printed in jobs, so two half-sheet orders share a sheet. A job
+  // that fails fails each of its orders; the rest carry on.
+  for (const job of jobsOf(ready)) {
     if (deps.print) {
-      try { await deps.print(order, settings); }
-      catch (e) { out.failed.push({ id, label, error: e.message }); continue; }
+      try { await deps.print(job); }
+      catch (e) { for (const r of job) out.failed.push({ id: r.id, label: r.label, error: e.message }); continue; }
     } else {
-      out.entries.push({ order, settings });
+      for (const r of job) out.entries.push({ order: r.order, settings: r.settings });
     }
-    const stamps = await deps.stamp(hit.holderId, id, new Date().toISOString());
-    out.printed.push(Object.assign({ id, label: String(order.label || label) }, stamps));
+    for (const r of job) {
+      const stamps = await deps.stamp(r.holderId, r.id, new Date().toISOString());
+      out.printed.push(Object.assign({ id: r.id, label: r.label }, stamps));
+    }
   }
   return out;
 }
@@ -289,6 +335,26 @@ async function runBatch(deps) {
     catch (e) { deps.log("couldn't look up pick tickets for the slips (" + e.message + "), printing without bins"); }
   }
   let handled = 0;   // printed, or passed over for a reason a retry won't fix
+  // #578: orders print in jobs (jobsOf): on half sheets two to a job, so a
+  // job waits for its second order; the odd one out prints alone at the end.
+  let job = [];
+  const flush = async () => {
+    const list = job;
+    job = [];
+    try {
+      await printJob(list.map(j => ({ order: j.order, settings: Object.assign({}, s, infoFor ? infoFor(j.order) : {}) })), deps.printer, deps.render);
+    } catch (e) {
+      run.error = e.message;
+      return false;
+    }
+    for (const j of list) {
+      await deps.stamp(deps.userId, j.id, { slipPrintedAt: new Date().toISOString(), slipPrintedBy: "batch" });
+      run.printed++;
+      handled++;
+    }
+    return true;
+  };
+  const perJob = sizeIdOf(s) === "half" ? 2 : 1;
   for (const o of todo.slice(0, MAX_PER_BATCH)) {
     if (stopping) break;
     let order = o;
@@ -297,16 +363,10 @@ async function runBatch(deps) {
       if (!printable(order)) { run.skipped.push(o.label || o.id); handled++; continue; }
       if (orderIsFinal(order.status)) { handled++; continue; }
     }
-    try {
-      await printOrder(order, Object.assign({}, s, infoFor ? infoFor(order) : {}), deps.printer, deps.render);
-    } catch (e) {
-      run.error = e.message;
-      break;
-    }
-    await deps.stamp(deps.userId, o.id, { slipPrintedAt: new Date().toISOString(), slipPrintedBy: "batch" });
-    run.printed++;
-    handled++;
+    job.push({ id: o.id, order });
+    if (job.length >= perJob && !(await flush())) break;
   }
+  if (job.length && !stopping && !run.error) await flush();
   run.left = Math.max(0, todo.length - handled);
   run.doneAt = new Date().toISOString();
   await deps.saveRun(deps.userId, run);
@@ -359,6 +419,6 @@ function _reset() { busy = false; stopping = false; current = null; }
 module.exports = {
   DEFAULTS, MAX_TIMES, RETRY_MS, UNFINISHED_MS, FETCH_BELL_AFTER, MAX_PER_BATCH, CONDITION_NAMES, FINISH_NAMES, LANG_NAMES,
   settingsOf, applySettings, lastSlot, due, toPrint, printable, buyerUrl, SIZES: designs.SIZES, DESIGNS: designs.DESIGNS,
-  paginate, rowPx, slipPages, pageDocument, printDocument, preview, sampleOrder, sampleExtras, printOrder, printMany, runBatch, runDue, stop,
+  paginate, rowPx, slipPages, pageDocument, printDocument, preview, sampleOrder, sampleExtras, jobsOf, sheetsOf, printJob, printOrder, printMany, runBatch, runDue, stop,
   busy: () => busy, _reset
 };

@@ -22,7 +22,7 @@ const SHIP = "shipping-costs";
 const withShip = (prefs, due, ptDue, mpcDue, rpDue, mpaDue) => {
   const p = Object.assign({}, prefs || {});
   p.whatsNewDone = [].concat(p.whatsNewDone || [], due ? [] : [SHIP], ptDue ? [] : [PT], mpcDue ? [] : [MPC], rpDue ? [] : [RP],
-    mpaDue ? [] : [MPA], [MPP, SD]);
+    mpaDue ? [] : [MPA], [MPP, SD, SS]);
   return p;
 };
 // #497: the third tutorial, also treated as finished here (it has its own test below).
@@ -37,7 +37,9 @@ const MPA = "mp-activity";
 const MPP = "mp-processing";
 // #577: packing slip designs, always finished here too (a plain step-card tutorial).
 const SD = "slip-designs";
-const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP && x !== SD);
+// #578: packing slip sizes, always finished here too (a plain step-card tutorial).
+const SS = "slip-sizes";
+const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP && x !== SD && x !== SS);
 const OLD = "2026-01-01T00:00:00Z";
 
 async function open(o) {

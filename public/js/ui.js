@@ -4398,6 +4398,17 @@ window.UI = (function () {
         { img: "/img/whats-new-slip-designs-2.webp", w: 726, h: 394,
           alt: "The same box with Packer's checklist (no prices) chosen: the preview shows a big order number, tick boxes and a Pull from column.",
           text: "Every slip you print uses it: the ones that print by themselves, Print slip on an order, and Print packing slips on the Orders tab. Designs for packing show where to pull each card from the order's pick ticket. Window envelope stays until you change it." }
+      ] },
+    { id: "slip-sizes", released: "2026-12-15", audience: "manapool",
+      title: "Packing slips on half sheets and 4 × 6 labels",
+      summary: "Packing slips now print on a Half sheet (two orders to a Letter sheet) or a 4 × 6 label, as well as a Letter sheet.",
+      steps: [
+        { img: "/img/whats-new-slip-sizes-1.webp", w: 726, h: 394,
+          alt: "Settings, Integrations, Packing slips: Paper size Half sheet, Design Classic invoice, a short wide preview, and a note: Window envelope doesn't come in Half sheet, so the design is now Classic invoice. Save to keep it.",
+          text: "In Settings, Integrations tab, Packing slips: pick Half sheet to print two orders on one Letter sheet, one above the other. Cut along the dashed line for small mailers. Pick the size first; the design list shows only the designs that come in it." },
+        { img: "/img/whats-new-slip-sizes-2.webp", w: 726, h: 394,
+          alt: "The same box with Paper size 4 × 6 label and Design Short thank-you (no prices): the preview is a tall, narrow label.",
+          text: "Pick 4 × 6 label to print one order per label on a label printer. In Grimoire on your own computer, it prints on the printer's own 4 × 6 paper size; if the printer has none, nothing prints and Grimoire tells you. Press Save packing slips to keep your choice." }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */

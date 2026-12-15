@@ -855,6 +855,11 @@
     if (seq !== slipPreviewSeq) return;   // a newer pick is on its way
     const host = $("slipPreviewSheet");
     if (!host || typeof host.attachShadow !== "function") return;
+    // #578: the box takes the paper's shape (a half sheet on its own, a 4x6
+    // label), scaled to fit at most 246 x 318.
+    const w = r.width || 816, h = r.height || 1056, k = Math.min(246 / w, 318 / h);
+    Object.assign(host.style, { width: w + "px", height: h + "px", transform: "scale(" + k + ")" });
+    Object.assign($("slipPreview").style, { width: Math.round(w * k) + "px", height: Math.round(h * k) + "px" });
     const root = host.shadowRoot || host.attachShadow({ mode: "open" });
     root.innerHTML = "<style>" + r.css + "</style>" + r.html;
   }
@@ -863,7 +868,19 @@
     if (slipLookWired) return;
     slipLookWired = true;
     ["slipSize", "slipDesign", "slipGrimoire", "slipStore", "slipReturn"].forEach(id => {
-      $(id).addEventListener("change", () => { if (id === "slipSize") fillSlipDesigns($("slipDesign").value); drawSlipPreview(); });
+      $(id).addEventListener("change", () => {
+        if (id === "slipSize") {
+          // #578: a size the design doesn't come in picks that size's first design, and says so.
+          const was = $("slipDesign").value;
+          fillSlipDesigns(was);
+          const from = slipChoices.designs.find(x => x.id === was);
+          if (from && $("slipDesign").value !== was) {
+            UI.setStatus("slipStatus", from.name + " doesn't come in " + $("slipSize").selectedOptions[0].textContent + ", so the design is now " +
+              $("slipDesign").selectedOptions[0].textContent + ". Save to keep it.");
+          }
+        }
+        drawSlipPreview();
+      });
     });
   }
   /* #569: the website prints slips from Order Fulfillment's browser print

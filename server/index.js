@@ -76,7 +76,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.15-03";
+const VERSION = "2026.12.15-04";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -4049,7 +4049,8 @@ route("POST", "/api/slips/many", async ({ req, res, user, docOwner }) => {
     slipInfo: () => slipInfoFor(docOwner),
     detail: slipOrderDetail,
     cancelled: orderShip.orderWasCancelled,
-    print: toPrinter ? (order, s) => packingSlips.printOrder(order, Object.assign({}, s, { printer }), slipPrinter) : null,
+    // #578: a job is one order, or two on half sheets (sharing a Letter sheet).
+    print: toPrinter ? job => packingSlips.printJob(job.map(e => ({ order: e.order, settings: Object.assign({}, e.settings, { printer }) })), slipPrinter) : null,
     stamp: (holderId, id, at) => store.updateOrders(holderId, doc => {
       const o = (doc.orders || []).find(x => x && String(x.id) === id);
       if (!o) return null;

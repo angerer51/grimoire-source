@@ -434,12 +434,18 @@
       <h3 id="packing-slips-print">Printing packing slips</h3>
       <p>Tick the orders on the <b>Orders</b> tab and press <b><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#printer></use></svg> Print packing slips</b>. Each ticked order gets one slip, in the order the orders are listed, up to 40 at a time. If the search or status filter hides some ticked orders, Grimoire asks before printing them too. Orders cancelled or refunded on Mana Pool are skipped; Grimoire says which. Anyone who works the pick queue can print them.</p>
       <ul class="deflist">
-        <li data-hosted-only><b>On the website</b>: your browser's print window opens with every slip, each on its own sheet. Pick your printer there and print on US Letter. Set the <b>store name</b> and an optional <b>return address</b> printed at the top in <b>Settings → Integrations → Packing slips</b>; with no store name the slip says <i>Your Mana Pool seller</i>.</li>
+        <li data-hosted-only><b>On the website</b>: your browser's print window opens with every slip, each on its own sheet. Pick your printer there and print on US Letter, or on 4 × 6 for labels. Set the <b>store name</b> and an optional <b>return address</b> printed at the top in <b>Settings → Integrations → Packing slips</b>; with no store name the slip says <i>Your Mana Pool seller</i>.</li>
         <li data-desktop-only hidden><b>In Grimoire on your own computer</b>: the slips go straight to the printer chosen in <b>Settings → Integrations → Packing slips</b> (<a href="#packing-slips">§8</a>), one-sided, with no print window. If an order can't print, the rest still do and Grimoire names the one that didn't.</li>
       </ul>
       <p>Each slip prints in the design its account picked (below); a long order carries on to more sheets. Each order is marked printed, so a slip that prints by itself each day never prints it again, and the order on the <b>Orders</b> tab says when it was printed.</p>
       <h3 id="packing-slip-designs">How packing slips look</h3>
-      <p>Each account picks its slips' look once, in <b>Settings → Integrations → Packing slips</b>, and every slip it prints uses it: the ones that print by themselves, <b>Print slip</b> on an order, and <b>Print packing slips</b> on the <b>Orders</b> tab. First pick the <b>Paper size</b> (a US Letter sheet), then the <b>Design</b>. The box beside them shows the design on a made-up order. Press <b>Save packing slips</b>. An order a teammate fetched prints in their account's design.</p>
+      <p>Each account picks its slips' look once, in <b>Settings → Integrations → Packing slips</b>, and every slip it prints uses it: the ones that print by themselves, <b>Print slip</b> on an order, and <b>Print packing slips</b> on the <b>Orders</b> tab. First pick the <b>Paper size</b>, then the <b>Design</b>. The box beside them shows the design on a made-up order. Press <b>Save packing slips</b>. An order a teammate fetched prints in their account's design.</p>
+      <ul class="deflist" id="packing-slip-sizes">
+        <li><b>Letter sheet</b>: one order on a US Letter sheet. Every design comes in it.</li>
+        <li><b>Half sheet</b>: for small bubble mailers and toploader envelopes. Two orders print on one US Letter sheet, one above the other, with a dashed line to cut along. When the last order is on its own, the bottom half stays blank. Your printer just needs ordinary Letter paper.</li>
+        <li><b>4 × 6 label</b>: for a label printer (Rollo, Zebra, Dymo and the like) or 4 × 6 label sheets. One order per label, in smaller type. In Grimoire on your own computer, pick the label printer as the slips' printer. Grimoire finds the printer's 4 × 6 paper size by its measurements. If the printer has none, nothing prints and Grimoire says so. On the website, pick 4 × 6 in your browser's print window.</li>
+      </ul>
+      <p>Every design but <b>Window envelope</b> and <b>Half and half</b> comes in all three sizes. Window envelope folds for a #10 window envelope, and Half and half already splits one order across a Letter sheet, so both come on a Letter sheet only. If you change the size to one your design doesn't come in, Settings switches to that size's first design and tells you. On every size, a long order carries on to more halves or labels.</p>
       <ul class="deflist">
         <li><b>Window envelope</b> (the one you start with): folds in thirds so the address shows through a #10 window envelope, with a QR code to the order on Mana Pool, the cards and what the buyer paid.</li>
         <li><b>Classic invoice</b>: your store and address on top, then ship-to, shipping and what's in the package, every card with its set, condition, price each and total, and the totals paid.</li>
@@ -963,6 +969,13 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.15-04</span><span class="ce-date">Dec 15, 2026</span></div>
+      <ul>
+        <li>New: packing slips come in two more paper sizes. <b>Half sheet</b> prints two orders on one Letter sheet, one above the other, with a dashed line to cut along, for small mailers. <b>4 × 6 label</b> prints one order per label on a label printer. Pick the size in <b>Settings → Integrations → Packing slips</b>, then a design made for it.</li>
+        <li>New: in Grimoire on your own computer, a 4 × 6 label prints at true size on the label printer's own 4 × 6 paper. If the printer has no 4 × 6 paper size, nothing prints and Grimoire tells you.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.15-03</span><span class="ce-date">Dec 15, 2026</span></div>
       <ul>

@@ -293,7 +293,7 @@ test("printDocument: every order's sheets in one document, each on its own page,
   assert.ok(html.includes(expected.join("")), "the sheets are slipPages' own, in order");
   assert.equal(html.split('<div class="pg">').length - 1, expected.length);
   assert.match(html, /@page\{size:letter;margin:0\}/);
-  assert.match(html, /\.pg\{break-after:page/);
+  assert.match(html, /body>\*\{break-after:page/);
   assert.match(html, /url\('\/fonts\/plex-sans-400\.woff2'\)/, "fonts from the site, not the disk");
   assert.ok(!html.includes("file:"), "no file: addresses in the browser's copy");
   assert.ok(html.indexOf("100-S") < html.indexOf("100-L"), "in the order given");
@@ -344,7 +344,12 @@ test("printMany (desktop): one order failing doesn't stop the rest; a failed fet
   const printedOn = [];
   const { deps, stamped } = manyDeps(caches, {
     ids: ["A", "B", "C", "E", "F"],
-    print: async (o, s) => { if (o.id === "B") throw new Error("The printer is offline."); printedOn.push(o.id + "@" + s.storeName); },
+    print: async job => {
+      assert.equal(job.length, 1, "Letter: one order to a print job");
+      const { order: o, settings: s } = job[0];
+      if (o.id === "B") throw new Error("The printer is offline.");
+      printedOn.push(o.id + "@" + s.storeName);
+    },
     detail: async (holderId, id) => {
       if (id === "E") throw new Error("Mana Pool is down");
       if (id === "F") return Object.assign({}, caches.me.find(x => x.id === id), { status: "cancelled" });
@@ -354,10 +359,11 @@ test("printMany (desktop): one order failing doesn't stop the rest; a failed fet
   const out = await slips.printMany(deps);
   assert.deepEqual(printedOn, ["A@Store of me"]);
   assert.deepEqual(out.printed.map(p => p.id), ["A"]);
-  assert.deepEqual(out.failed.map(f => f.id), ["B", "C", "E"]);
-  assert.match(out.failed[0].error, /offline/);
-  assert.match(out.failed[1].error, /no items or address/);
-  assert.match(out.failed[2].error, /Mana Pool is down/);
+  // Orders are gathered first, then printed (#578), so print failures come last.
+  assert.deepEqual(out.failed.map(f => f.id), ["C", "E", "B"]);
+  assert.match(out.failed[0].error, /no items or address/);
+  assert.match(out.failed[1].error, /Mana Pool is down/);
+  assert.match(out.failed[2].error, /offline/);
   assert.deepEqual(out.skipped, [{ id: "F", label: "100-F", why: "cancelled" }], "cancelled since: found out on the fresh fetch");
   assert.deepEqual(out.entries, [], "the desktop prints, it gathers nothing");
   assert.deepEqual(stamped, ["me:A"]);
@@ -403,7 +409,7 @@ test("#577 every design draws the sample order: its label, the store, the Grimoi
     const html = sheets[0];
     assert.match(html, /100-sample/, d.id + ": the order label");
     assert.match(html, /Angerer Cards/, d.id + ": the store");
-    assert.match(html, /Packed with Grimoire: free inventory &amp; order software for card sellers · shop\.example</, d.id + ": the Grimoire line, the site without https");
+    assert.match(html, /Packed with Grimoire: free inventory &amp; order software for card sellers · <span style="white-space:nowrap">shop\.example</, d.id + ": the Grimoire line, the site without https");
     assert.doesNotMatch(html, /invite/i, d.id + ": no invite code");
     for (const n of ["Bolt", "Elves", "Booster Box"]) assert.ok(html.includes(n), d.id + ": " + n);
     if (!d.prices) assert.doesNotMatch(html.replace(/<svg[\s\S]*?<\/svg>/g, ""), PRICE, d.id + ": no price, total or cost");
@@ -504,4 +510,103 @@ test("#577 the batch and printMany print each order with what the server looked 
   const doc = slips.printDocument(out.entries);
   assert.match(doc, /Bin 7/);
   assert.match(doc, /dz-bybin/);
+});
+
+/* ------------------------------ #578: half sheet and 4 x 6 label ------------------------------ */
+
+test("#578 every design but the two Letter-only ones comes in Half sheet and 4 x 6; each draws the sample at its size", () => {
+  const o = order("s", at(11, 9), { lines: [line("Bolt", { qty: 2, unitPrice: 1.5 }), line("Elves", { finish: "foil" })] });
+  for (const size of ["half", "label4x6"]) {
+    const ids = slips.DESIGNS.filter(d => d.sizes.includes(size)).map(d => d.id);
+    assert.deepEqual(ids.sort(), ["byset", "bybin", "checklist", "classic", "receipt", "short", "thanks"].sort(), size + ": the seven designs");
+    for (const id of ids) {
+      const sheets = slips.slipPages(o, { design: id, size, storeName: "Angerer Cards" });
+      assert.equal(sheets.length, 1, id + " " + size + ": a short order is one sheet");
+      assert.match(sheets[0], new RegExp('class="pg[^"]*sz-' + size), id + " " + size + ": drawn at that size");
+      assert.match(sheets[0], /100-s/);
+      assert.match(sheets[0], /white-space:nowrap">grimoire-tracker\.com/, id + " " + size + ": the site never breaks mid-word");
+    }
+  }
+  // A design that doesn't come in the size: refused when saved, the size's first design when stored.
+  assert.throws(() => slips.applySettings({}, { size: "half", design: "window" }, at(13, 10), "a"), /design/);
+  const ok = slips.applySettings({}, { size: "label4x6", design: "receipt" }, at(13, 10), "a");
+  assert.deepEqual([ok.size, ok.design], ["label4x6", "receipt"]);
+  assert.match(slips.slipPages(o, { size: "half", design: "halves" })[0], /sz-half/);
+  // The preview says how big to draw it.
+  const p = slips.preview({ size: "label4x6", design: "short" });
+  assert.deepEqual([p.size, p.width, p.height], ["label4x6", 384, 576]);
+  assert.deepEqual([slips.preview({}).width, slips.preview({}).height], [816, 1056]);
+});
+
+test("#578 a long order carries on in every design at both sizes, each sheet labelled, the Grimoire line last", () => {
+  const lines = Array.from({ length: 45 }, (_, i) => line("Card number " + i, { collector: String(i + 1), set: ["m11", "dom"][i % 2] }));
+  const o = order("L", at(11, 9), { lines });
+  for (const size of ["half", "label4x6"]) {
+    for (const d of slips.DESIGNS.filter(x => x.sizes.includes(size))) {
+      for (const extra of [{}, binsFor(o)]) {
+        const sheets = slips.slipPages(o, Object.assign({ design: d.id, size, storeName: "S" }, extra));
+        assert.ok(sheets.length >= 2, d.id + " " + size + ": more than one sheet");
+        sheets.forEach((h, i) => assert.ok(h.includes("100-L"), d.id + " " + size + " sheet " + (i + 1) + ": the label"));
+        assert.ok(sheets.slice(0, -1).every(h => !h.includes("Packed with Grimoire")), d.id + " " + size + ": the line ends the order");
+        const all = sheets.join("");
+        for (let i = 0; i < 45; i++) assert.ok(all.includes("Card number " + i + "<") || all.includes("Card number " + i + " "), d.id + " " + size + ": line " + i);
+      }
+    }
+  }
+});
+
+test("#578 half sheets: two orders to a Letter sheet and one print job; an odd one out prints with the bottom half blank", () => {
+  const half = { design: "classic", size: "half" }, letter = { design: "classic" };
+  const e = (id, s) => ({ order: order(id, at(11, 9)), settings: s });
+  const jobs = slips.jobsOf([e("A", half), e("B", letter), e("C", half), e("D", half), e("F", { design: "short", size: "label4x6" })]);
+  assert.deepEqual(jobs.map(j => j.map(x => x.order.id)), [["A", "C"], ["B"], ["D"], ["F"]]);
+  const two = slips.sheetsOf(jobs[0]);
+  assert.equal(two.length, 1, "two short orders: one sheet");
+  assert.match(two[0], /^<div class="sheet2">[\s\S]*100-A[\s\S]*top:528px[\s\S]*100-C[\s\S]*class="cut2"/);
+  const one = slips.sheetsOf(jobs[2]);
+  assert.equal(one.length, 1);
+  assert.doesNotMatch(one[0], /top:528px/, "nothing on the bottom half");
+  assert.equal(slips.sheetsOf(jobs[1])[0].indexOf("sheet2"), -1, "Letter isn't paired");
+  // The website's print window: Letter sheets for halves, a 4 x 6 page for the label.
+  const doc = slips.printDocument([e("A", half), e("C", half), e("F", { design: "short", size: "label4x6" })]);
+  assert.equal(doc.split('<div class="sheet2">').length - 1, 1);
+  assert.match(doc, /@page label4x6\{size:4in 6in;margin:0\}/);
+  assert.match(doc, /\.pg\.sz-label4x6\{page:label4x6\}/);
+});
+
+test("#578 the batch: half sheets go two orders to a job, the odd one at the end; a label job says its size", async () => {
+  const settings = { on: true, printer: "Brother", hours: [8], onSince: iso(at(10, 12)), design: "classic", size: "half" };
+  const srv = fakeServer([order("a", at(11, 9)), order("b", at(11, 10)), order("c", at(11, 11))]);
+  const sizes = [];
+  const inner = srv.deps.printer.printSheets;
+  srv.deps.printer.printSheets = async (printer, sheets, name, opts) => { sizes.push(opts && opts.size); return inner(printer, sheets, name); };
+  const run = await slips.runBatch(Object.assign({ userId: "u1", settings, now: at(13, 8) }, srv.deps));
+  assert.equal(run.printed, 3);
+  assert.deepEqual(srv.printed.map(p => [p.name, p.sheets]), [["Packing slip 100-a + 100-b", 1], ["Packing slip 100-c", 1]]);
+  assert.deepEqual(sizes, ["half", "half"]);
+  assert.ok(["a", "b", "c"].every(id => srv.cache.orders.find(o => o.id === id).slipPrintedAt), "all three stamped");
+  // A failed half job leaves both its orders for the retry.
+  const bad = fakeServer([order("a", at(11, 9)), order("b", at(11, 10))], { failAfter: 0 });
+  const r2 = await slips.runBatch(Object.assign({ userId: "u1", settings, now: at(13, 8) }, bad.deps));
+  assert.deepEqual([r2.printed, r2.left], [0, 2]);
+  // A 4 x 6 label: one order a job, the size passed on so the printer picks its 4 x 6 paper.
+  const lab = fakeServer([order("a", at(11, 9)), order("b", at(11, 10))]);
+  const seen = [];
+  lab.deps.printer.printSheets = async (printer, sheets, name, opts) => { seen.push(name + "@" + opts.size); };
+  await slips.runBatch(Object.assign({ userId: "u1", settings: Object.assign({}, settings, { size: "label4x6", design: "short" }), now: at(13, 8) }, lab.deps));
+  assert.deepEqual(seen, ["Packing slip 100-a@label4x6", "Packing slip 100-b@label4x6"]);
+});
+
+test("#578 printMany (desktop): half-sheet orders print two to a job; a failed job fails both", async () => {
+  const caches = { me: ["A", "B", "C"].map(id => order(id, at(11, 9))) };
+  const jobs = [];
+  const { deps, stamped } = manyDeps(caches, {
+    ids: ["A", "B", "C"], settingsFor: async () => ({ design: "checklist", size: "half" }),
+    print: async job => { jobs.push(job.map(x => x.order.id).join("+")); if (job.length === 1) throw new Error("The printer is offline."); }
+  });
+  const out = await slips.printMany(deps);
+  assert.deepEqual(jobs, ["A+B", "C"]);
+  assert.deepEqual(out.printed.map(p => p.id), ["A", "B"]);
+  assert.deepEqual(out.failed.map(f => f.id), ["C"]);
+  assert.deepEqual(stamped, ["me:A", "me:B"]);
 });
