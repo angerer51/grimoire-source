@@ -66,6 +66,7 @@ const shutdown = require("./lib/shutdown");
 const shutdownNotice = require("./lib/shutdownNotice");
 const packingSlips = require("./lib/packingSlips");
 const slipPrinter = require("./lib/slipPrinter");
+const slipBins = require("./lib/slipBins");
 
 const ROOT = path.resolve(__dirname, "..");
 const PUBLIC = path.join(ROOT, "public");
@@ -75,7 +76,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.15-02";
+const VERSION = "2026.12.15-03";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -3895,6 +3896,8 @@ const slipDeps = {
     if (o) Object.assign(o, fields);
   }),
   saveRun: (userId, run) => store.updatePrefs(userId, prefs => { prefs.slipPrintRun = run; }),
+  // #577: the bins on each order's pick ticket, from the inventory the account works in.
+  slipInfo: async userId => slipInfoFor(await orgs.resolveDocOwner(await auth.findUserById(userId))),
   // One notice a day per problem ("print" or "fetch"): a retry the same day
   // changes nothing (notify's day stamp), so it never nags every half hour.
   notifyFailed: (userId, text, what) => notifications.notify([userId], {
@@ -3912,11 +3915,36 @@ async function slipOrderDetail(userId, id) {
   });
   return order;
 }
+/* #577: the hosted website's address for the "Packed with Grimoire" line:
+   this site's own on the website, and the hosted one from desktop Grimoire
+   (never this PC's localhost). */
+function slipSite() {
+  const own = !desktop.on() && CFG.baseUrl && !/\/\/(localhost|127\.|\[::1\])/i.test(CFG.baseUrl) ? CFG.baseUrl : desktop.HOSTED_SITE;
+  return String(own).replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
+/* What the slips of one inventory's orders need beyond the order itself
+   (#577): each order's bins and ticket number from the pick tickets in that
+   inventory (slipBins.js), set names from the card index, the site. Read
+   once per print request or batch. -> (order -> { bins, ticket, setName, site }). */
+async function slipInfoFor(docOwner) {
+  let state = null;
+  if (docOwner) {
+    try { state = (await store.readCollection(docOwner)).state; } catch (e) { state = null; }
+  }
+  const binsOf = slipBins.finder(state);
+  const site = slipSite();
+  return order => Object.assign({ setName: cards.setName, site }, binsOf(order));
+}
+/* The sizes and designs Settings offers (#577). */
+const slipChoices = () => ({
+  sizes: packingSlips.SIZES.map(z => ({ id: z.id, name: z.name })),
+  designs: packingSlips.DESIGNS.map(d => ({ id: d.id, name: d.name, sizes: d.sizes, prices: d.prices }))
+});
 async function slipStatus(userId, username) {
   const prefs = await store.readPrefs(userId);
   const run = prefs.slipPrintRun || null;
   return { settings: packingSlips.settingsOf(prefs), run, busy: packingSlips.busy(), username,
-    due: packingSlips.due(packingSlips.settingsOf(prefs), run, Date.now()) };
+    due: packingSlips.due(packingSlips.settingsOf(prefs), run, Date.now()), choices: slipChoices() };
 }
 
 route("GET", "/api/slips", async ({ res, user }) => {
@@ -3934,18 +3962,28 @@ route("POST", "/api/slips/settings", async ({ req, res, user }) => {
     s = packingSlips.applySettings(prefs.slipPrint, body, Date.now(), user.username);
     prefs.slipPrint = s;
   });
-  log("packing slips: settings changed by " + user.username + " (" + (s.on ? "on, " + s.printer + ", at " + s.hours.join("/") + "h" : "off") + ")");
+  log("packing slips: settings changed by " + user.username + " (" + (s.on ? "on, " + s.printer + ", at " + s.hours.join("/") + "h" : "off") + ", " + s.size + " " + s.design + ")");
   httpu.sendJson(res, 200, await slipStatus(user.id, user.username));
 }, { admin: true, desktop: true });
 
+/* The settings in the form (saved or not) over the saved ones, for the test
+   slip and the preview. Throws 400 on a size or design it doesn't know. */
+async function slipFormSettings(user, body) {
+  return packingSlips.applySettings((await store.readPrefs(user.id)).slipPrint,
+    { printer: body.printer, storeName: body.storeName, returnAddress: body.returnAddress,
+      size: body.size, design: body.design, grimoireLine: body.grimoireLine }, Date.now(), user.username);
+}
+/* The sample order's extras: its made-up ticket, real set names, the site. */
+const slipSampleInfo = () => Object.assign({ setName: cards.setName, site: slipSite() }, packingSlips.sampleExtras());
+
 /* The test slip: a made-up order, on the printer and store name in the form
-   (saved or not). */
+   (saved or not), in the design picked there. */
 route("POST", "/api/slips/test", async ({ req, res, user }) => {
   const body = await httpu.readJsonBody(req, 8192);
-  const s = packingSlips.applySettings((await store.readPrefs(user.id)).slipPrint,
-    { printer: body.printer, storeName: body.storeName, returnAddress: body.returnAddress }, Date.now(), user.username);
+  let s;
+  try { s = await slipFormSettings(user, body); } catch (e) { httpu.sendError(res, e.status || 400, e.message); return; }
   if (!s.printer) { httpu.sendError(res, 400, "Pick a printer first."); return; }
-  try { await packingSlips.printOrder(packingSlips.sampleOrder(), s, slipPrinter); }
+  try { await packingSlips.printOrder(packingSlips.sampleOrder(), Object.assign({}, s, slipSampleInfo()), slipPrinter); }
   catch (e) { httpu.sendError(res, e.status || 502, e.message); return; }
   log("packing slips: test slip printed by " + user.username + " on " + s.printer);
   httpu.sendJson(res, 200, { ok: true });
@@ -3953,7 +3991,7 @@ route("POST", "/api/slips/test", async ({ req, res, user }) => {
 
 /* Print slip / Reprint slip on one order (Order Fulfillment). Prints it
    whatever its state; the first print is stamped like the batch's. */
-route("POST", "/api/slips/print", async ({ req, res, user }) => {
+route("POST", "/api/slips/print", async ({ req, res, user, docOwner }) => {
   const body = await httpu.readJsonBody(req, 4096);
   const id = String(body.id || "");
   const s = packingSlips.settingsOf(await store.readPrefs(user.id));
@@ -3962,7 +4000,8 @@ route("POST", "/api/slips/print", async ({ req, res, user }) => {
   if (!order) { httpu.sendError(res, 404, "That order isn't in Grimoire. Press Fetch orders first."); return; }
   if (!packingSlips.printable(order)) order = await slipOrderDetail(user.id, id);
   if (!packingSlips.printable(order)) { httpu.sendError(res, 409, "Mana Pool sent no items or address for this order, so there's nothing to print."); return; }
-  try { await packingSlips.printOrder(order, s, slipPrinter); }
+  const info = await slipInfoFor(docOwner);
+  try { await packingSlips.printOrder(order, Object.assign({}, s, info(order)), slipPrinter); }
   catch (e) { httpu.sendError(res, e.status || 502, e.message); return; }
   const at = new Date().toISOString();
   let stamped = null;
@@ -4007,6 +4046,7 @@ route("POST", "/api/slips/many", async ({ req, res, user, docOwner }) => {
     ids,
     find: id => orderShip.findOrder(user, docOwner, id),
     settingsFor: async holderId => packingSlips.settingsOf(await store.readPrefs(holderId)),
+    slipInfo: () => slipInfoFor(docOwner),
     detail: slipOrderDetail,
     cancelled: orderShip.orderWasCancelled,
     print: toPrinter ? (order, s) => packingSlips.printOrder(order, Object.assign({}, s, { printer }), slipPrinter) : null,
@@ -4029,20 +4069,34 @@ route("POST", "/api/slips/many", async ({ req, res, user, docOwner }) => {
 
 /* #569: the store name and return address on the slips, for the website
    (desktop Grimoire's administrator sets them with the rest of Packing
-   slips above). The caller's own. */
+   slips above). #577: and the paper size, design and Grimoire line. The
+   caller's own. */
+const slipStoreView = (s, user) => ({ storeName: s.storeName, returnAddress: s.returnAddress, size: s.size, design: s.design,
+  grimoireLine: s.grimoireLine, username: user.username, choices: slipChoices() });
 route("GET", "/api/slips/store", async ({ res, user }) => {
-  const s = packingSlips.settingsOf(await store.readPrefs(user.id));
-  httpu.sendJson(res, 200, { storeName: s.storeName, returnAddress: s.returnAddress, username: user.username });
+  httpu.sendJson(res, 200, slipStoreView(packingSlips.settingsOf(await store.readPrefs(user.id)), user));
 });
 
 route("POST", "/api/slips/store", async ({ req, res, user }) => {
   const body = await httpu.readJsonBody(req, 8192);
   let s;
-  await store.updatePrefs(user.id, prefs => {
-    s = packingSlips.applySettings(prefs.slipPrint, { storeName: body.storeName, returnAddress: body.returnAddress }, Date.now(), user.username);
-    prefs.slipPrint = s;
-  });
-  httpu.sendJson(res, 200, { storeName: s.storeName, returnAddress: s.returnAddress, username: user.username });
+  try {
+    await store.updatePrefs(user.id, prefs => {
+      s = packingSlips.applySettings(prefs.slipPrint, { storeName: body.storeName, returnAddress: body.returnAddress,
+        size: body.size, design: body.design, grimoireLine: body.grimoireLine }, Date.now(), user.username);
+      prefs.slipPrint = s;
+    });
+  } catch (e) { httpu.sendError(res, e.status || 400, e.message); return; }
+  httpu.sendJson(res, 200, slipStoreView(s, user));
+});
+
+/* #577: Settings' preview of a design: the sample order's first sheet in the
+   size, design and words in the form (saved or not). Nothing printed or saved. */
+route("POST", "/api/slips/preview", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 8192);
+  let s;
+  try { s = await slipFormSettings(user, body); } catch (e) { httpu.sendError(res, e.status || 400, e.message); return; }
+  httpu.sendJson(res, 200, packingSlips.preview(Object.assign({}, s, slipSampleInfo())));
 });
 
 route("POST", "/api/manapool/list", async ({ req, res, user }) => {

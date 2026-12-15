@@ -691,6 +691,6 @@ async function noteListingWarning(ownerKey, ticket, text) {
 module.exports = {
   COOKIE, SOURCE, canRun, inventoryName, startSession, sessionFromRequest, hasCookie, endSession, listSessions, endSessionById,
   cookie, clearCookie, hasPin, setPin, checkPin, pinProblem, pinOwner,
-  freeStock, kioskUnits, unpickedOrderLines, unitKey, search, filtersFrom, setSalesSource, mainType, placeOrder, receipt, customerFrom, listingWarning, noteListingWarning,
+  freeStock, kioskUnits, unpickedOrderLines, unitKey, lineMatches, conditionCode, normNum, availableQty, search, filtersFrom, setSalesSource, mainType, placeOrder, receipt, customerFrom, listingWarning, noteListingWarning,
   limits, setLimits, DEFAULT_MAX_WAITING, FIND_MAX, POPULAR_MAX
 };

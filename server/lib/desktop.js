@@ -24,7 +24,10 @@ let mode = "hosted";
 const on = () => mode === "desktop";
 /* The owner's server, which keeps serving the data feed (#520) whatever
    becomes of the hosted app (#545). */
-const FEED_URL = "https://grimoire-tracker.com/feed/";
+/* The hosted website (#577: the "Packed with Grimoire" line on packing slips
+   printed here names it, never this PC). */
+const HOSTED_SITE = "https://grimoire-tracker.com";
+const FEED_URL = HOSTED_SITE + "/feed/";
 /* Where a desktop copy looks for a newer version (#523): the public copy of
    the code (#516), whose releases carry the Windows setup. */
 const UPDATE_API = "https://api.github.com";
@@ -258,5 +261,5 @@ module.exports = {
   init, on, isDesktopConfig, defaults, hostedOnly, allowedHosts, guardFetch, hostOf, setFeedEnabled,
   setUpdatesEnabled, updateUrls, updateUrlAllowed, UPDATE_DOWNLOAD_HOSTS,
   readSettings, writeSettings, setupPending, beginSetup, endSetup, listenHost, lanAddresses, isLocalRequest,
-  SCRYFALL_HOSTS, FEED_URL, SETTINGS_FILE
+  SCRYFALL_HOSTS, FEED_URL, HOSTED_SITE, SETTINGS_FILE
 };

@@ -6,12 +6,9 @@
    had a slip yet prints one, oldest first, on the PC's printer. The flow is
    drawn in docs/flows/packing-slips.dot.
 
-   - The slip is "design 3, window envelope" with a QR code (the owner's
-     pick): one US Letter sheet folded in thirds for a #10 window envelope.
-     The buyer's address sits at left 0.95 in, top 2.15 in, at most 4 in
-     wide, so the window shows it whether the sheet rides high or low; nothing
-     else goes left of 5.625 in between 2.0 and 3.3 in. A long order carries
-     on to more sheets; the first sheet's top third never moves.
+   - What the slip looks like is slipDesigns.js (#577): each account picks a
+     paper size and one of nine designs in Settings, Window envelope (#567)
+     unless it chose another, and every print path below uses it.
    - Settings live in the account's prefs (slipPrint), the last batch in
      prefs.slipPrintRun. A batch is due when the most recent batch time is
      later than the last batch's start (or the switch going on): a PC that
@@ -32,20 +29,9 @@
      It's passed in, so the tests never reach a printer.
    - No buyer detail is logged: log lines carry order labels and counts. */
 
-const path = require("path");
-const { pathToFileURL } = require("url");
-const qrcode = require("../../public/js/vendor/qrcode.js");
 const { orderIsFinal } = require("./integrations");
-
-/* The same words as core.js (test/packingSlips.test.js checks they match). */
-const CONDITION_NAMES = { NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" };
-const FINISH_NAMES = { nonfoil: "Non-foil", foil: "Foil", etched: "Etched foil" };
-const LANG_NAMES = {
-  en: "English", es: "Spanish", fr: "French", de: "German", it: "Italian", pt: "Portuguese",
-  ja: "Japanese", ko: "Korean", ru: "Russian", zhs: "Chinese (S)", zht: "Chinese (T)",
-  he: "Hebrew", la: "Latin", grc: "Ancient Greek", ar: "Arabic", sa: "Sanskrit", ph: "Phyrexian",
-  dw: "Dwarvish"
-};
+const designs = require("./slipDesigns");
+const { CONDITION_NAMES, FINISH_NAMES, LANG_NAMES, buyerUrl, slipPages, paginate, rowPx } = designs;
 
 const MAX_TIMES = 3;
 const RETRY_MS = 30 * 60 * 1000;     // a batch that couldn't print or fetch tries again this much later
@@ -54,12 +40,9 @@ const FETCH_BELL_AFTER = 2;           // failed fetches in a row before the bell
 const MAX_PER_BATCH = 40;            // the rest print on the next tick
 const STORE_MAX = 60;
 const ADDRESS_LINES = 4;
-const DEFAULTS = { on: false, printer: "", hours: [8], storeName: "", returnAddress: "", onSince: null };
-
-/* The buyer's view of this seller's part of their purchase. The seller
-   order id (GET /seller/orders/{id}) is Mana Pool's order_seller_details_id
-   (its API's /orders/resolve names both "the seller order"). */
-const buyerUrl = id => "https://manapool.com/settings/orders/suborder/" + encodeURIComponent(String(id || ""));
+const DEFAULTS = { on: false, printer: "", hours: [8], storeName: "", returnAddress: "", onSince: null,
+  // #577: the paper size, then the design on it, and the "Packed with Grimoire" line (on to start with).
+  size: designs.DEFAULT_SIZE, design: designs.DEFAULT_DESIGN, grimoireLine: true };
 
 /* ------------------------------ Settings ------------------------------ */
 
@@ -73,6 +56,11 @@ function settingsOf(prefs) {
   const s = Object.assign({}, DEFAULTS, (prefs && prefs.slipPrint) || {});
   s.hours = cleanHours(s.hours);
   if (!s.hours.length) s.hours = DEFAULTS.hours.slice();
+  // A size or design this copy doesn't know (an older copy, a removed one): the defaults.
+  if (!designs.sizeOf(s.size)) s.size = DEFAULTS.size;
+  const d = designs.designOf(s.design);
+  if (!d || !d.sizes.includes(s.size)) s.design = DEFAULTS.design;
+  s.grimoireLine = s.grimoireLine !== false;
   return s;
 }
 
@@ -94,6 +82,19 @@ function applySettings(cur, body, now, by) {
     out.returnAddress = String(body.returnAddress || "").split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim().slice(0, STORE_MAX))
       .filter(Boolean).slice(0, ADDRESS_LINES).join("\n");
   }
+  if (body.size !== undefined) {
+    if (!designs.sizeOf(body.size)) throw Object.assign(new Error("Pick a paper size."), { status: 400 });
+    out.size = body.size;
+  }
+  if (body.design !== undefined) {
+    const d = designs.designOf(body.design);
+    if (!d) throw Object.assign(new Error("Pick a design."), { status: 400 });
+    out.design = d.id;
+  }
+  if (!designs.designOf(out.design).sizes.includes(out.size)) {
+    throw Object.assign(new Error(designs.designOf(out.design).name + " doesn't come in that paper size. Pick another design."), { status: 400 });
+  }
+  if (body.grimoireLine !== undefined) out.grimoireLine = body.grimoireLine !== false;
   if (out.on && !out.printer) throw Object.assign(new Error("Pick a printer first."), { status: 400 });
   if (out.on && !s.on) out.onSince = new Date(now).toISOString();
   if (!out.on) out.onSince = null;
@@ -150,175 +151,45 @@ function printable(o) {
 
 /* ------------------------------ The slip ------------------------------ */
 
-const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const money = n => n == null || n === "" || isNaN(n) ? "—" : "$" + Number(n).toFixed(2);
-const isSealed = l => l.kind === "sealed";
-const setOf = l => String((isSealed(l) ? l.setCode || l.set : l.set) || "").toUpperCase();
-const condOf = l => isSealed(l) ? "Sealed" : CONDITION_NAMES[l.condition] || l.condition || "—";
-const extrasOf = l => isSealed(l) ? [] : [
-  l.finish && l.finish !== "nonfoil" ? FINISH_NAMES[l.finish] || l.finish : "",
-  l.lang && l.lang !== "en" ? LANG_NAMES[l.lang] || l.lang : ""
-].filter(Boolean);
-
-function qrSvg(text, px) {
-  const q = qrcode(0, "M");
-  q.addData(text);
-  q.make();
-  const n = q.getModuleCount();
-  let d = "";
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += "M" + c + " " + r + "h1v1h-1z";
-  return '<svg viewBox="-2 -2 ' + (n + 4) + " " + (n + 4) + '" width="' + px + '" height="' + px +
-    '" shape-rendering="crispEdges"><path d="' + d + '" fill="#000"></path></svg>';
-}
-
-const FONT_FACES = [["IBM Plex Sans", 400, "plex-sans-400"], ["IBM Plex Sans", 600, "plex-sans-600"],
-  ["IBM Plex Sans", 700, "plex-sans-700"], ["IBM Plex Mono", 400, "plex-mono-400"], ["IBM Plex Mono", 500, "plex-mono-500"]];
-// fontUrl: a web address for the fonts (the website's print window, #569);
-// otherwise the files on disk, for headless Edge.
-function fontCss(fontDir, fontUrl) {
-  const base = fontUrl ? String(fontUrl).replace(/\/?$/, "/")
-    : pathToFileURL(fontDir || path.join(__dirname, "..", "..", "public", "fonts")).href.replace(/\/?$/, "/");
-  return FONT_FACES.map(([f, w, file]) => "@font-face{font-family:'" + f + "';font-weight:" + w + ";src:url('" + base + file + ".woff2') format('woff2')}").join("");
-}
-
-/* 96 px = 1 in. Fold ticks at 3.667 in and 7.333 in. */
-const CSS = "@page{size:letter;margin:0}html,body{margin:0;background:#fff}" +
-  ".pg{box-sizing:border-box;width:816px;height:1056px;position:relative;overflow:hidden;font-family:'IBM Plex Sans',Arial,sans-serif;color:#000;background:#fff;font-size:14px;line-height:1.4}" +
-  ".pg *{box-sizing:border-box}.mono{font-family:'IBM Plex Mono',Consolas,monospace}.r{text-align:right}.mut{color:#444}" +
-  ".tick{position:absolute;width:28px;border-top:1px solid #666}" +
-  ".ret{position:absolute;left:60px;top:44px;font-size:13px;line-height:1.35;max-width:380px}.ret b{font-size:17px;font-weight:700}" +
-  ".doc{position:absolute;right:60px;top:44px;text-align:right}.doc .k{font-size:13px;font-weight:600}.doc .ord{font-size:24px;font-weight:600;white-space:nowrap}" +
-  // The window block: left 0.95 in, top 2.15 in, at most 4 in wide.
-  ".to{position:absolute;left:91px;top:206px;width:384px;font:500 16px/1.35 'IBM Plex Mono',Consolas,monospace;overflow-wrap:anywhere}" +
-  // Right of x=540 so no shift of the sheet in the envelope shows it through the window.
-  ".meta{position:absolute;right:60px;top:190px;width:216px;display:flex;gap:12px;align-items:flex-start;font-size:12px;line-height:1.4;text-align:right}" +
-  ".meta>div{flex:1}.meta svg{flex:none;display:block}.meta b{color:#000}" +
-  ".low{position:absolute;left:60px;right:60px;bottom:48px;display:flex;flex-direction:column;gap:14px}" +
-  "h2{font-size:17px;font-weight:600;margin:0}" +
-  ".t{width:100%;border-collapse:separate;border-spacing:0}.t th{font-weight:600;text-align:left;font-size:12px;color:#333;border-bottom:2px solid #000;padding:5px 6px}" +
-  ".t td{vertical-align:top;border-bottom:1px solid #999;padding:7px 6px}.t td.mono,.t tfoot td{white-space:nowrap}" +
-  ".t tfoot td{border-bottom:0;padding:3px 6px}.t tfoot tr:first-child td{padding-top:10px}.t tfoot .tot td{font-weight:700}" +
-  ".thanks{margin-top:auto;border-top:1px solid #000;padding-top:12px;font-size:13px}.more{margin-top:auto;font-size:13px;text-align:right}";
-
-/* Page room for the table body, in px (worked out from the CSS above, with
-   some slack): the first sheet's lower two thirds (top 388px), and a
-   following sheet below its short header (top 150px); each with or without
-   the totals and thank-you that end the order. */
-const ROOM = { first: { top: 388, end: 370, more: 490 }, next: { top: 150, end: 650, more: 760 } };
-const ROW_PX = 35;
-const LINE_PX = 20;
-const ITEM_CHARS = 36;   // roughly what fits on one line of the Item column
-/* A row's height: one line, plus one for each further line its item text
-   wraps to (the longest condition, Moderately Played, fits on one). */
-function rowPx(l) {
-  const text = String(l.name || "") + (extrasOf(l).length ? " · " + extrasOf(l).join(" · ") : "");
-  const lines = Math.max(Math.ceil(text.length / ITEM_CHARS), 1);
-  return ROW_PX + LINE_PX * (lines - 1);
-}
-
-/* Lines into sheets: [[line...], ...]. The last sheet has room for the
-   totals; every sheet has at least one line. */
-function paginate(lines) {
-  const heights = lines.map(rowPx);
-  const pages = [];
-  let i = 0;
-  while (i < lines.length || !pages.length) {
-    const room = pages.length ? ROOM.next : ROOM.first;
-    const rest = heights.slice(i).reduce((a, b) => a + b, 0);
-    if (rest <= room.end) { pages.push(lines.slice(i)); break; }
-    let used = 0;
-    let j = i;
-    while (j < lines.length && (j === i || used + heights[j] <= room.more)) used += heights[j++];
-    // Everything left fits without the totals but not with them: leave the
-    // last line for the next sheet, so the totals never sit alone.
-    if (j >= lines.length && j - i > 1) j--;
-    pages.push(lines.slice(i, j));
-    i = j;
-  }
-  return pages;
-}
-
-function shipLines(s) {
-  s = s || {};
-  return [s.name, s.company, [s.line1, s.line2].filter(Boolean).join(" "), [s.city, s.state, s.postal].filter(Boolean).join(" "),
-    s.country && String(s.country).toUpperCase() !== "US" ? s.country : ""].filter(Boolean).map(x => String(x).toUpperCase());
-}
-
-/* One order's slip: the HTML of each sheet (816 x 1056 px). opts:
-   { storeName, returnAddress }. */
-function slipPages(o, opts) {
-  opts = opts || {};
-  const store = String(opts.storeName || "").trim() || "Your Mana Pool seller";
-  const ret = String(opts.returnAddress || "").split("\n").map(x => x.trim()).filter(Boolean);
-  const label = String(o.label || o.id || "");
-  const lines = [...(o.lines || [])].sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  const placedMs = Date.parse(o.placedAt || "");
-  const placed = Number.isFinite(placedMs) ? new Date(placedMs).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
-  const pay = o.payment || {};
-  const sheets = paginate(lines);
-  const n = sheets.length;
-  const tick = (top, side) => '<div class="tick" style="top:' + top + "px;" + side + ':0"></div>';
-  const ticks = tick(352, "left") + tick(352, "right") + tick(704, "left") + tick(704, "right");
-  const head = '<thead><tr><th style="width:8%">Qty</th><th style="width:50%">Item</th><th style="width:12%">Set · #</th>' +
-    '<th style="width:20%">Condition</th><th class="r" style="width:10%">Price</th></tr></thead>';
-  const row = l => '<tr><td class="mono">' + esc(l.qty) + "</td><td><b>" + esc(l.name) + "</b>" +
-    (extrasOf(l).length ? ' <span class="mut">· ' + esc(extrasOf(l).join(" · ")) + "</span>" : "") + "</td>" +
-    '<td class="mono">' + esc(setOf(l)) + (!isSealed(l) && l.collector ? " " + esc(l.collector) : "") + "</td><td>" + esc(condOf(l)) + "</td>" +
-    '<td class="mono r">' + money(l.unitPrice == null || l.unitPrice === "" ? null : Number(l.unitPrice) * (Number(l.qty) || 0)) + "</td></tr>";
-  const foot = "<tfoot>" + [["Subtotal", pay.subtotal], ["Shipping", pay.shipping], ["Total paid", pay.total != null ? pay.total : o.total]]
-    .map(([k, v], i) => '<tr class="' + (i === 2 ? "tot" : "") + '"><td></td><td></td><td></td><td class="r">' + k + '</td><td class="mono r">' + money(v) + "</td></tr>").join("") + "</tfoot>";
-  const pageNo = i => n > 1 ? '<div class="mut">Page ' + (i + 1) + " of " + n + "</div>" : "";
-  return sheets.map((rows, i) => {
-    const last = i === n - 1;
-    const end = last
-      ? '<div class="thanks"><b>Thanks for buying from ' + esc(store) + ".</b> Anything not right? Message us through Mana Pool, order " +
-        esc(label) + ", and we'll fix it.</div>"
-      : '<div class="more">Continued on the next page.</div>';
-    const table = '<table class="t">' + head + "<tbody>" + rows.map(row).join("") + "</tbody>" + (last ? foot : "") + "</table>";
-    if (i === 0) {
-      return '<div class="pg">' + ticks +
-        '<div class="ret"><b>' + esc(store) + "</b>" + ret.map(x => "<br>" + esc(x)).join("") + "</div>" +
-        '<div class="doc"><div class="k">Packing slip</div><div class="ord mono">#' + esc(label) + "</div>" +
-        (placed ? '<div class="mut">Placed ' + esc(placed) + "</div>" : "") + pageNo(i) + "</div>" +
-        '<div class="to">' + shipLines(o.ship).map(esc).join("<br>") + "</div>" +
-        '<div class="meta"><div class="mut"><b>Your order on Mana Pool</b><br>Scan to track it or message us<br>Order <span style="white-space:nowrap">' +
-        esc(label) + "</span></div>" + qrSvg(buyerUrl(o.id), 104) + "</div>" +
-        '<div class="low" style="top:' + ROOM.first.top + 'px"><h2>In this envelope</h2>' + table + end + "</div></div>";
-    }
-    return '<div class="pg">' + ticks +
-      '<div class="ret"><b>' + esc(store) + "</b></div>" +
-      '<div class="doc"><div class="k">Packing slip, continued</div><div class="ord mono">#' + esc(label) + "</div>" + pageNo(i) + "</div>" +
-      '<div class="low" style="top:' + ROOM.next.top + 'px">' + table + end + "</div></div>";
-  });
-}
-
-/* A whole HTML document holding one sheet (what headless Edge photographs). */
+/* A whole HTML document holding one sheet (what headless Edge photographs).
+   opts: { fontDir, design }. */
 function pageDocument(sheetHtml, opts) {
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Packing slip</title><style>' +
-    fontCss(opts && opts.fontDir) + CSS + "</style></head><body>" + sheetHtml + "</body></html>";
+    designs.fontCss(opts && opts.fontDir) + designs.slipCss([opts && opts.design]) + "</style></head><body>" + sheetHtml + "</body></html>";
 }
 
 /* Several orders' slips as one document for the browser's print window
    (#569, the website): every sheet of every order, each on its own Letter
    page, from the same slipPages() and CSS the PC's printer gets, so the two
-   can't drift. entries: [{ order, settings }] (the store name and return
-   address each prints with). The sheet is a pixel under 11 in on paper so a
-   rounding browser never spills a blank page between slips. */
+   can't drift. entries: [{ order, settings }] (the store name, return
+   address, design and the rest each prints with). The sheet is a pixel
+   under 11 in on paper so a rounding browser never spills a blank page
+   between slips. */
 function printDocument(entries, opts) {
   const sheets = [];
   for (const e of entries || []) sheets.push(...slipPages(e.order, e.settings));
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Packing slips</title><style>' +
-    fontCss(null, (opts && opts.fontUrl) || "/fonts/") + CSS +
+    designs.fontCss(null, (opts && opts.fontUrl) || "/fonts/") + designs.slipCss((entries || []).map(e => e.settings && e.settings.design)) +
     ".pg{break-after:page;page-break-after:always}.pg:last-child{break-after:auto;page-break-after:auto}" +
     "@media print{.pg{height:1055px}}@media screen{html,body{background:#ccc}.pg{margin:16px auto}}" +
     "</style></head><body>" + sheets.join("") + "</body></html>";
 }
+
+/* Settings' preview (#577): the first sheet of the sample order in a
+   design, with the styles it needs, for the page to draw in a box of its
+   own. Fonts are the page's own. */
+function preview(settings) {
+  const s = Object.assign({}, settings, sampleExtras());
+  return { css: designs.slipCss([s.design]), html: slipPages(sampleOrder(), s)[0] };
+}
+
 
 /* The test slip: a made-up order, never a real buyer. Mana Pool's own
    sample order id, so the QR code opens a real (sample) page. */
 function sampleOrder(now) {
   return {
     id: "00000000-0000-4000-8000-000000000001", label: "000000-0000000", placedAt: new Date(now || Date.now()).toISOString(),
+    shippingMethod: "ground_advantage",
     ship: { name: "Test Slip", line1: "123 Sample Street", city: "Anytown", state: "OH", postal: "45000", country: "US" },
     payment: { subtotal: 7.25, shipping: 1.5, total: 8.75 },
     lines: [
@@ -327,6 +198,13 @@ function sampleOrder(now) {
       { kind: "card", name: "Llanowar Elves", set: "dom", collector: "168", condition: "MP", finish: "nonfoil", lang: "ja", qty: 1, unitPrice: 1.5 }
     ]
   };
+}
+
+/* The sample order's own made-up pick ticket, so the test slip and Settings'
+   preview show what a design does with bins. Real slips only ever show an
+   order's real ticket (slipBins.js). */
+function sampleExtras() {
+  return { ticket: "PICK-0000-0000", bins: [[{ name: "A-01", seq: 1, qty: 2 }], [{ name: "A-02", seq: 2, qty: 1 }], [{ name: "B-01", seq: 3, qty: 1 }]] };
 }
 
 /* ------------------------------ Running ------------------------------ */
@@ -338,7 +216,7 @@ let current = null;   // the batch running now, a promise
 /* Print one order: its sheets through printer.printSheets(). Throws with a
    plain message when it couldn't. */
 async function printOrder(order, settings, printer, opts) {
-  const sheets = slipPages(order, settings).map(h => pageDocument(h, opts));
+  const sheets = slipPages(order, settings).map(h => pageDocument(h, Object.assign({}, opts, { design: settings.design })));
   await printer.printSheets(settings.printer, sheets, "Packing slip " + (order.label || order.id));
   return sheets.length;
 }
@@ -349,12 +227,14 @@ async function printOrder(order, settings, printer, opts) {
    holderId), detail(holderId, id) -> the order fresh from Mana Pool,
    cancelled(status), print(order, settings) (desktop: to the printer; left
    out: the slips are gathered for the browser's print window), stamp(
-   holderId, id, at) -> the order's stamps }. One order failing never stops
-   the rest. Resolves { printed: [{ id, label, ...stamps }], skipped: [{ id,
+   holderId, id, at) -> the order's stamps, slipInfo() -> (order -> what
+   the server looked up for it: bins, ticket, setName, site; #577) }. One
+   order failing never stops the rest. Resolves { printed: [{ id, label, ...stamps }], skipped: [{ id,
    label, why: "notFetched" | "cancelled" }], failed: [{ id, label, error }],
    entries: [{ order, settings }] for printDocument() }. */
 async function printMany(deps) {
   const out = { printed: [], skipped: [], failed: [], entries: [] };
+  let infoFor = null;
   for (const id of deps.ids) {
     const hit = await deps.find(id);
     if (!hit) { out.skipped.push({ id, label: "", why: "notFetched" }); continue; }
@@ -367,7 +247,8 @@ async function printMany(deps) {
       if (order && deps.cancelled(order.status)) { out.skipped.push({ id, label, why: "cancelled" }); continue; }
       if (!printable(order)) { out.failed.push({ id, label, error: "Mana Pool sent no items or address for it, so there's nothing to print." }); continue; }
     }
-    const settings = await deps.settingsFor(hit.holderId);
+    if (!infoFor && deps.slipInfo) infoFor = await deps.slipInfo();
+    const settings = Object.assign({}, await deps.settingsFor(hit.holderId), infoFor ? infoFor(order) : {});
     if (deps.print) {
       try { await deps.print(order, settings); }
       catch (e) { out.failed.push({ id, label, error: e.message }); continue; }
@@ -384,7 +265,8 @@ async function printMany(deps) {
    -> orders (fresh from Mana Pool, may throw), cached(userId) -> orders,
    detail(userId, id) -> order, stamp(userId, id, fields), saveRun(userId,
    run), notifyFailed(userId, text, what), log, now, prevRun (the last
-   batch's run, for counting failed fetches in a row) }. The run is saved
+   batch's run, for counting failed fetches in a row), slipInfo(userId) ->
+   (order -> its bins, ticket, set names, site; #577) }. The run is saved
    unfinished (no doneAt) before anything prints. */
 async function runBatch(deps) {
   const now = deps.now || Date.now();
@@ -401,6 +283,11 @@ async function runBatch(deps) {
     orders = await deps.cached(deps.userId);
   }
   const todo = toPrint(orders, s);
+  let infoFor = null;
+  if (todo.length && deps.slipInfo) {
+    try { infoFor = await deps.slipInfo(deps.userId); }
+    catch (e) { deps.log("couldn't look up pick tickets for the slips (" + e.message + "), printing without bins"); }
+  }
   let handled = 0;   // printed, or passed over for a reason a retry won't fix
   for (const o of todo.slice(0, MAX_PER_BATCH)) {
     if (stopping) break;
@@ -411,7 +298,7 @@ async function runBatch(deps) {
       if (orderIsFinal(order.status)) { handled++; continue; }
     }
     try {
-      await printOrder(order, s, deps.printer, deps.render);
+      await printOrder(order, Object.assign({}, s, infoFor ? infoFor(order) : {}), deps.printer, deps.render);
     } catch (e) {
       run.error = e.message;
       break;
@@ -471,7 +358,7 @@ function _reset() { busy = false; stopping = false; current = null; }
 
 module.exports = {
   DEFAULTS, MAX_TIMES, RETRY_MS, UNFINISHED_MS, FETCH_BELL_AFTER, MAX_PER_BATCH, CONDITION_NAMES, FINISH_NAMES, LANG_NAMES,
-  settingsOf, applySettings, lastSlot, due, toPrint, printable, buyerUrl,
-  paginate, rowPx, slipPages, pageDocument, printDocument, sampleOrder, printOrder, printMany, runBatch, runDue, stop,
+  settingsOf, applySettings, lastSlot, due, toPrint, printable, buyerUrl, SIZES: designs.SIZES, DESIGNS: designs.DESIGNS,
+  paginate, rowPx, slipPages, pageDocument, printDocument, preview, sampleOrder, sampleExtras, printOrder, printMany, runBatch, runDue, stop,
   busy: () => busy, _reset
 };

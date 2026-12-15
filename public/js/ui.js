@@ -4387,6 +4387,17 @@ window.UI = (function () {
         { img: "/img/whats-new-mp-processing-2.webp", w: 720, h: 110,
           alt: "A red Not marked Processing on Manapool panel with the reason, and Retry and Open in Manapool buttons.",
           text: "Only an order Manapool still has as unfulfilled is changed. If Manapool can't be reached, the ticket is still made and says Not marked Processing on Manapool, with the reason and Retry." }
+      ] },
+    { id: "slip-designs", released: "2026-12-16", audience: "manapool",
+      title: "Pick how your packing slips look",
+      summary: "Settings has nine packing slip designs to choose from, with a preview; every slip you print uses the one you pick.",
+      steps: [
+        { img: "/img/whats-new-slip-designs-1.webp", w: 726, h: 394,
+          alt: "Settings, Integrations, Packing slips: Paper size Letter sheet, Design Window envelope, a ticked Packed with Grimoire box, and a small preview of the slip.",
+          text: "Packing slips come in nine designs now. In Settings, Integrations tab, Packing slips: pick the paper size, then the design. The preview shows it on a made-up order. Press Save packing slips." },
+        { img: "/img/whats-new-slip-designs-2.webp", w: 726, h: 394,
+          alt: "The same box with Packer's checklist (no prices) chosen: the preview shows a big order number, tick boxes and a Pull from column.",
+          text: "Every slip you print uses it: the ones that print by themselves, Print slip on an order, and Print packing slips on the Orders tab. Designs for packing show where to pull each card from the order's pick ticket. Window envelope stays until you change it." }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */

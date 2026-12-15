@@ -362,3 +362,146 @@ test("printMany (desktop): one order failing doesn't stop the rest; a failed fet
   assert.deepEqual(out.entries, [], "the desktop prints, it gathers nothing");
   assert.deepEqual(stamped, ["me:A"]);
 });
+
+/* ------------------------------ #577: sizes and designs ------------------------------ */
+
+test("#577 settings: Letter + Window envelope + the Grimoire line until changed; a size or design it doesn't know is refused, a stored one falls back", () => {
+  const d = slips.settingsOf({});
+  assert.equal(d.size, "letter");
+  assert.equal(d.design, "window");
+  assert.equal(d.grimoireLine, true);
+  // An account saved before #577: the same, nothing else moves.
+  const old = slips.settingsOf({ slipPrint: { on: true, printer: "P", hours: [9], storeName: "x" } });
+  assert.deepEqual([old.size, old.design, old.grimoireLine, old.printer, old.storeName], ["letter", "window", true, "P", "x"]);
+  const s = slips.applySettings({}, { design: "bybin", grimoireLine: false }, at(13, 10), "a");
+  assert.deepEqual([s.size, s.design, s.grimoireLine], ["letter", "bybin", false]);
+  assert.equal(slips.settingsOf({ slipPrint: s }).design, "bybin", "saved and loaded");
+  assert.equal(slips.applySettings(s, { storeName: "y" }, at(13, 11), "a").design, "bybin", "a save that doesn't name it keeps it");
+  assert.throws(() => slips.applySettings({}, { design: "fancy" }, at(13, 10), "a"), /Pick a design/);
+  assert.throws(() => slips.applySettings({}, { size: "a4" }, at(13, 10), "a"), /Pick a paper size/);
+  assert.equal(slips.settingsOf({ slipPrint: { design: "gone", size: "a4" } }).design, "window");
+  assert.equal(slips.settingsOf({ slipPrint: { design: "gone", size: "a4" } }).size, "letter");
+  // Nine designs, every one on Letter; the window envelope first (the default).
+  assert.equal(slips.DESIGNS.length, 9);
+  assert.equal(slips.DESIGNS[0].id, "window");
+  assert.ok(slips.DESIGNS.every(x => x.sizes.includes("letter")));
+});
+
+const PRICE = /\$\d|Subtotal|Total paid|TOTAL|You paid|Price|Each/;
+const binsFor = o => ({ ticket: "PICK-2026-0007", bins: o.lines.map((l, i) => [{ name: "BIN-" + (i % 2), seq: i % 2, qty: l.qty }]) });
+
+test("#577 every design draws the sample order: its label, the store, the Grimoire line with the site; no prices where it has none", () => {
+  const o = order("sample", at(11, 9), {
+    shippingMethod: "ground_advantage",
+    lines: [line("Bolt", { qty: 2, unitPrice: 1.5, set: "m11" }), line("Elves", { finish: "foil", lang: "ja", condition: "MP", set: "dom" }),
+      { kind: "sealed", name: "Booster Box", setCode: "dsk", qty: 1, unitPrice: 100 }]
+  });
+  for (const d of slips.DESIGNS) {
+    const base = { design: d.id, storeName: "Angerer Cards", site: "https://shop.example/" };
+    const sheets = slips.slipPages(o, base);
+    assert.equal(sheets.length, 1, d.id + ": a short order is one sheet");
+    const html = sheets[0];
+    assert.match(html, /100-sample/, d.id + ": the order label");
+    assert.match(html, /Angerer Cards/, d.id + ": the store");
+    assert.match(html, /Packed with Grimoire: free inventory &amp; order software for card sellers · shop\.example</, d.id + ": the Grimoire line, the site without https");
+    assert.doesNotMatch(html, /invite/i, d.id + ": no invite code");
+    for (const n of ["Bolt", "Elves", "Booster Box"]) assert.ok(html.includes(n), d.id + ": " + n);
+    if (!d.prices) assert.doesNotMatch(html.replace(/<svg[\s\S]*?<\/svg>/g, ""), PRICE, d.id + ": no price, total or cost");
+    else assert.match(html, /\$\d/, d.id + ": shows what was paid");
+    assert.doesNotMatch(slips.slipPages(o, Object.assign({}, base, { grimoireLine: false }))[0], /Packed with Grimoire/, d.id + ": the line can be switched off");
+    assert.match(slips.slipPages(order("x", at(11, 9), { lines: [line("<script>")] }), base)[0], /&lt;script&gt;/, d.id + ": names are text");
+  }
+  // From desktop Grimoire with no site given: the hosted website, never localhost.
+  assert.match(slips.slipPages(o, { design: "classic" })[0], /grimoire-tracker\.com/);
+});
+
+test("#577 bins: only the order's own ticket's, else \"not on a ticket yet\" / \"No bin yet\"; set names from the card index", () => {
+  const o = order("b", at(11, 9), { lines: [line("Bolt", { qty: 2, set: "m11" }), line("Elves", { set: "dom" })] });
+  const setName = c => ({ m11: "Magic 2011" })[c] || "";
+  for (const id of ["checklist", "halves", "bybin"]) {
+    const none = slips.slipPages(o, { design: id })[0];
+    assert.doesNotMatch(none, /BIN-/, id + ": no ticket, no bins");
+    assert.match(none, id === "bybin" ? /Not on a ticket yet[\s\S]*No bin yet/ : /not on a ticket yet/, id + ": says so");
+    const on = slips.slipPages(o, Object.assign({ design: id }, binsFor(o)))[0];
+    assert.match(on, /PICK-2026-0007/, id + ": the ticket");
+    assert.match(on, /BIN-0/, id + ": its bins");
+    assert.doesNotMatch(on, /No bin yet/, id + ": every line is on a bin");
+  }
+  // A line the ticket found nowhere: under No bin yet, never a made-up bin.
+  const short = slips.slipPages(o, { design: "bybin", ticket: "T", bins: [[{ name: "A-1", seq: 0, qty: 2 }], []] })[0];
+  assert.ok(short.indexOf("A-1") < short.indexOf("No bin yet") && short.indexOf("No bin yet") < short.indexOf("Elves"));
+  // Classic and Sorted by set name the set; an unknown code stays the code.
+  assert.match(slips.slipPages(o, { design: "classic", setName })[0], /Magic 2011 #1/);
+  assert.match(slips.slipPages(o, { design: "classic", setName })[0], /DOM #1/);
+  const bySet = slips.slipPages(o, { design: "byset", setName })[0];
+  assert.match(bySet, /Magic 2011<\/span><span>M11/);
+  assert.match(bySet, /DOM<\/span><span>DOM/);
+  // Thank-you note grades only the conditions on the order.
+  const ty = slips.slipPages(order("g", at(11, 9), { lines: [line("A"), line("B", { condition: "HP" })] }), { design: "thanks" })[0];
+  assert.match(ty, /Near Mint<\/b>/);
+  assert.match(ty, /Heavily Played<\/b>/);
+  assert.doesNotMatch(ty, /Lightly Played<\/b>/);
+});
+
+test("#577 a long order carries on to more sheets in every design, each repeating the label; the first sheet's top part stays put", () => {
+  const lines = Array.from({ length: 70 }, (_, i) => line("Card number " + i, { collector: String(i + 1), set: ["m11", "dom"][i % 2], qty: 1 + (i % 2) }));
+  const o = order("L", at(11, 9), { lines });
+  for (const d of slips.DESIGNS) {
+    for (const extra of [{}, binsFor(o)]) {
+      const sheets = slips.slipPages(o, Object.assign({ design: d.id, storeName: "S" }, extra));
+      assert.ok(sheets.length >= 2, d.id + ": more than one sheet");
+      sheets.forEach((h, i) => assert.ok(h.includes("100-L"), d.id + " sheet " + (i + 1) + ": the order label"));
+      assert.ok(sheets.every(h => !h.includes("Packed with Grimoire") || h === sheets[sheets.length - 1]), d.id + ": the Grimoire line ends the order");
+      assert.match(sheets[sheets.length - 1], /Packed with Grimoire/);
+      const all = sheets.join("");
+      for (let i = 0; i < 70; i++) assert.ok(all.includes("Card number " + i + "<") || all.includes("Card number " + i + " "), d.id + ": line " + i + " is there");
+      // The first sheet starts the same however long the order is.
+      const one = slips.slipPages(order("L", at(11, 9), { lines: lines.slice(0, 1) }), Object.assign({ design: d.id, storeName: "S" }, extra))[0];
+      // (but for the page number and the counts).
+      const head = h => h.slice(0, h.search(/Card number|<div class='set'>/)).replace(/(<br>| · )?Page 1 of \d+/gi, "").replace(/<div class="mut"><\/div>/g, "")
+        .replace(/\d+ (items?|cards?|lines?)\b/gi, "N");
+      assert.equal(head(sheets[0]), head(one), d.id + ": the first sheet's top is the same as a one-line order's");
+    }
+  }
+  // Half and half: sheet one's top half is the buyer's list from its start.
+  const halves = slips.slipPages(o, { design: "halves" });
+  assert.match(halves[0], /^<div class="pg dz-halves"><div class="half a">[\s\S]*Packing list · [\s\S]*Card number 0</);
+  assert.match(halves[1], /Packing list, continued/);
+  assert.match(halves[halves.length - 1], /Total paid/);
+  assert.doesNotMatch(halves[0], /Total paid/);
+});
+
+test("#577 printDocument: each order in its own account's design, with that design's styles; preview draws the sample", () => {
+  const a = order("A", at(11, 9)), b = order("B", at(11, 9));
+  const html = slips.printDocument([{ order: a, settings: { design: "window" } }, { order: b, settings: { design: "receipt" } }]);
+  assert.match(html, /dz-receipt \.col\{/, "the receipt's styles");
+  assert.match(html, /\.cl table\{/, "the cloud designs' shared styles");
+  assert.doesNotMatch(html, /dz-classic \{|\.dz-classic\{/, "not a design nobody printed");
+  assert.ok(html.indexOf('<div class="pg">') < html.indexOf("dz-receipt\""), "in the order given");
+  assert.match(html, /plex-mono-600\.woff2/, "the bold mono the badges use");
+  const p = slips.preview({ design: "bybin", storeName: "S" });
+  assert.match(p.html, /dz-bybin/);
+  assert.match(p.html, /PICK-0000-0000/, "the sample's own made-up ticket");
+  assert.match(p.css, /dz-bybin/);
+});
+
+test("#577 the batch and printMany print each order with what the server looked up for it", async () => {
+  const f = fakeServer([order("A", at(11, 9))]);
+  const seen = [];
+  f.deps.printer.printSheets = async (printer, sheets) => { seen.push(sheets[0]); };
+  const run = await slips.runBatch(Object.assign({}, f.deps, {
+    userId: "u", now: at(12, 9),
+    settings: Object.assign(slips.settingsOf({}), { on: true, printer: "P", onSince: iso(at(10, 9)), design: "checklist" }),
+    slipInfo: async () => o => ({ ticket: "PICK-9", bins: o.lines.map(() => [{ name: "Shelf 3", seq: 1, qty: 1 }]) })
+  }));
+  assert.equal(run.printed, 1);
+  assert.match(seen[0], /dz-checklist/);
+  assert.match(seen[0], /Shelf 3/);
+  assert.match(seen[0], /PICK-9/);
+  const { deps } = manyDeps({ me: [order("M", at(11, 9))] }, { ids: ["M"], settingsFor: async () => ({ design: "bybin" }),
+    slipInfo: async () => () => ({ ticket: "PICK-1", bins: [[{ name: "Bin 7", seq: 0, qty: 1 }]] }) });
+  const out = await slips.printMany(deps);
+  const doc = slips.printDocument(out.entries);
+  assert.match(doc, /Bin 7/);
+  assert.match(doc, /dz-bybin/);
+});

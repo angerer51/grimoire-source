@@ -1385,6 +1385,12 @@ function search(opts) {
 function sets() {
   return [...setsByCode.values()].sort((a, b) => String(b.released).localeCompare(String(a.released)));
 }
+/* A set's full name by its code (#577: packing slips; Mana Pool order lines
+   carry none), "" when the code isn't known. */
+function setName(code) {
+  const m = setsByCode.get(String(code || "").trim().toLowerCase());
+  return (m && m.name) || "";
+}
 function resolveSetCode(raw) {
   const v = String(raw || "").trim().toLowerCase();
   if (!v) return "";
@@ -1606,7 +1612,7 @@ async function init(config, opts) {
 
 module.exports = {
   init, refreshBulk, refreshSets, status,
-  one, collection, autocomplete, printings, legality, search, sets, resolveSetCode,
+  one, collection, autocomplete, printings, legality, search, sets, setName, resolveSetCode,
   refreshTags, tagSearch, tagsStatus,
   priceFor, cardByKey, cardById, localOne, all, bySet, setCompletion, applyPriceSource, oracleFinishTotal,
   normNum, printKey, collectorVariants, trim,

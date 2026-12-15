@@ -348,7 +348,7 @@
         <li>Tick <b>Print slips for new orders by themselves</b> and press <b>Save packing slips</b>. Only orders placed from then on print by themselves.</li>
       </ul>
       <p>At each time, Grimoire fetches your orders from Mana Pool and prints one slip for every order that hasn't had one, oldest first. Orders that are cancelled, refunded or already shipped don't print. Each order prints by itself only once. If the PC or Grimoire was off at that time, the slips print when Grimoire next starts (Grimoire can start when you sign in to Windows). If the printer couldn't print, or Mana Pool couldn't be reached to get the newest orders, Grimoire says so on Settings and in your notifications (once a day), and tries again every half hour. If Grimoire was closed part way through, the rest print when it next starts.</p>
-      <p>The slip folds in thirds for a #10 window envelope: the buyer's address shows through the window. The top right has a QR code the buyer can scan to open the order on Mana Pool. The lower part lists what's in the envelope, with prices and what they paid. A long order carries on to a second sheet.</p>
+      <p>The slip prints in the design you pick in the same box (<a href="#packing-slip-designs">how slips look</a>). The one you start with, <b>Window envelope</b>, folds in thirds for a #10 window envelope: the buyer's address shows through the window. The top right has a QR code the buyer can scan to open the order on Mana Pool. The lower part lists what's in the envelope, with prices and what they paid. A long order carries on to a second sheet.</p>
       <p>To print an order's slip again, or one from before you switched this on, open the order on <b>Order Fulfillment → Orders</b> and press <b>Reprint slip</b> or <b>Print slip</b>. To print several at once, tick their orders on the same <b>Orders</b> tab and press <b>Print packing slips</b> (<a href="#packing-slips-print">§9</a>).</p>
       </div>
       <h3>Three pages, three jobs</h3>
@@ -437,7 +437,21 @@
         <li data-hosted-only><b>On the website</b>: your browser's print window opens with every slip, each on its own sheet. Pick your printer there and print on US Letter. Set the <b>store name</b> and an optional <b>return address</b> printed at the top in <b>Settings → Integrations → Packing slips</b>; with no store name the slip says <i>Your Mana Pool seller</i>.</li>
         <li data-desktop-only hidden><b>In Grimoire on your own computer</b>: the slips go straight to the printer chosen in <b>Settings → Integrations → Packing slips</b> (<a href="#packing-slips">§8</a>), one-sided, with no print window. If an order can't print, the rest still do and Grimoire names the one that didn't.</li>
       </ul>
-      <p>The slip folds in thirds for a #10 window envelope, with a QR code the buyer can scan to open the order on Mana Pool; a long order carries on to a second sheet. Each order is marked printed, so a slip that prints by itself each day never prints it again, and the order on the <b>Orders</b> tab says when it was printed.</p>
+      <p>Each slip prints in the design its account picked (below); a long order carries on to more sheets. Each order is marked printed, so a slip that prints by itself each day never prints it again, and the order on the <b>Orders</b> tab says when it was printed.</p>
+      <h3 id="packing-slip-designs">How packing slips look</h3>
+      <p>Each account picks its slips' look once, in <b>Settings → Integrations → Packing slips</b>, and every slip it prints uses it: the ones that print by themselves, <b>Print slip</b> on an order, and <b>Print packing slips</b> on the <b>Orders</b> tab. First pick the <b>Paper size</b> (a US Letter sheet), then the <b>Design</b>. The box beside them shows the design on a made-up order. Press <b>Save packing slips</b>. An order a teammate fetched prints in their account's design.</p>
+      <ul class="deflist">
+        <li><b>Window envelope</b> (the one you start with): folds in thirds so the address shows through a #10 window envelope, with a QR code to the order on Mana Pool, the cards and what the buyer paid.</li>
+        <li><b>Classic invoice</b>: your store and address on top, then ship-to, shipping and what's in the package, every card with its set, condition, price each and total, and the totals paid.</li>
+        <li><b>Packer's checklist</b>: for you, not the buyer. A big order number, a tick box per card, ×2 for more than one, foil and language marked, where to pull each card from, and lines for who picked and packed it, its weight and tracking number. No prices.</li>
+        <li><b>Thank-you note</b>: thanks the buyer by first name, lists the cards, where it's going and what they paid, and explains the conditions on the order.</li>
+        <li><b>Half and half</b>: cut on the dashed line. The top half is the buyer's list with prices; the bottom half is your copy with tick boxes and where to pull each card.</li>
+        <li><b>Pick by bin</b>: the cards grouped under the bin they come from, with tick boxes. No prices and no street address.</li>
+        <li><b>Store receipt</b>: a narrow column like a till receipt, with the ship-to, each card and its price, the totals and a small QR code to the order.</li>
+        <li><b>Sorted by set</b>: a large boxed ship-to address, then the cards grouped by set, in card number order. No prices.</li>
+        <li><b>Short thank-you</b>: a short note to the buyer by first name, a tick list of what's in the package and how to reach you. No prices.</li>
+      </ul>
+      <p>Bins come from the order's pick ticket (<a href="#orders">Order Fulfillment</a>): where its cards are picked from, or were, once it's picked. An order with no ticket yet says so, and its cards show no bin. <b>Add a small "Packed with Grimoire" line to my slips</b> (on to start with) ends each slip with one small line naming Grimoire and its website; untick it to leave it off.</p>
       <h3>Picking several orders together</h3>
       <p>Tick two or more tickets and press <b><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#clipboard-list></use></svg> Pick together</b>. Each order stays its own ticket.</p>
       <ol class="steps">
@@ -949,6 +963,14 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.15-03</span><span class="ce-date">Dec 15, 2026</span></div>
+      <ul>
+        <li>New: pick how your packing slips look in <b>Settings → Integrations → Packing slips</b>: choose the paper size, then one of nine designs (<b>Window envelope</b>, <b>Classic invoice</b>, <b>Packer's checklist</b>, <b>Thank-you note</b>, <b>Half and half</b>, <b>Pick by bin</b>, <b>Store receipt</b>, <b>Sorted by set</b> and <b>Short thank-you</b>), with a preview. Every slip you print uses it, on the website and on your own computer.</li>
+        <li>New: designs made for packing show where to pull each card from the order's pick ticket.</li>
+        <li>New: slips end with a small "Packed with Grimoire" line naming the website. Untick <b>Add a small "Packed with Grimoire" line to my slips</b> to leave it off.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.15-02</span><span class="ce-date">Dec 15, 2026</span></div>
       <ul>

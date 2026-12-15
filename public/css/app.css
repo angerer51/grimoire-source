@@ -1139,6 +1139,14 @@ table.list.stack-sm td{white-space:normal;padding-top:4px;padding-bottom:4px}
 .mp-activity{margin-top:16px}
 .mp-activity > .hint{margin:0 0 8px}
 .mp-activity .form-row{margin-top:8px;align-items:center}
+/* Settings -> Integrations -> Packing slips (#577): paper size, design and the
+   Grimoire line beside a small preview of the design (the sheet at 30%). */
+.slip-pick{display:flex;gap:16px;align-items:flex-start;margin-top:8px;flex-wrap:wrap}
+.slip-pick>.fields-col{flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px}
+.slip-pick>.fields-col label{margin:0}
+.slip-pick label.row{flex-wrap:nowrap}
+.slip-preview{flex:none;width:246px;height:318px;overflow:hidden;border:1px solid var(--line);border-radius:var(--radius-sm)}
+.slip-preview>div{width:816px;height:1056px;transform:scale(.3);transform-origin:0 0}
 /* A totals row (Accounting's P&L): outside the tbody, so the generic
    column sort never moves it, and set off by a rule above it. */
 table.list tfoot td{border-top:1px solid var(--line);border-bottom:none;font-weight:600;

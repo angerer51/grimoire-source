@@ -823,9 +823,53 @@
       (p.missing ? " (not found on this PC)" : p.offline ? " (offline)" : p.isDefault ? " (default)" : "") + "</option>").join("");
     sel.value = selected || "";
   }
+  /* #577: the paper size, then the design on it (with a preview of the
+     design on a sample order), then the "Packed with Grimoire" line. The
+     same on the website and desktop, saved with the rest of Packing slips.
+     The server draws the preview; it sits in a shadow root so the slip's
+     own styles stay inside the box. */
+  let slipChoices = { sizes: [], designs: [] };
+  function fillSlipDesigns(want) {
+    const list = slipChoices.designs.filter(x => x.sizes.includes($("slipSize").value));
+    $("slipDesign").innerHTML = list.map(x => '<option value="' + G.esc(x.id) + '">' + G.esc(x.name) + (x.prices ? "" : " (no prices)") + "</option>").join("");
+    $("slipDesign").value = list.some(x => x.id === want) ? want : (list[0] ? list[0].id : "");
+  }
+  function fillSlipLook(s, choices) {
+    slipChoices = choices || slipChoices;
+    wireSlipLook();
+    $("slipSize").innerHTML = slipChoices.sizes.map(z => '<option value="' + G.esc(z.id) + '">' + G.esc(z.name) + "</option>").join("");
+    $("slipSize").value = s.size;
+    fillSlipDesigns(s.design);
+    $("slipGrimoire").checked = s.grimoireLine !== false;
+    drawSlipPreview();
+  }
+  const slipLook = () => ({ size: $("slipSize").value, design: $("slipDesign").value, grimoireLine: $("slipGrimoire").checked });
+  let slipPreviewSeq = 0;
+  async function drawSlipPreview() {
+    const seq = ++slipPreviewSeq;
+    let r;
+    try {
+      r = await G.api("/api/slips/preview", { method: "POST", body: Object.assign(slipLook(),
+        { storeName: $("slipStore").value.trim() || $("slipStore").placeholder, returnAddress: $("slipReturn").value }) });
+    } catch (e) { if (seq === slipPreviewSeq) UI.setStatus("slipStatus", e.message, "err"); return; }
+    if (seq !== slipPreviewSeq) return;   // a newer pick is on its way
+    const host = $("slipPreviewSheet");
+    if (!host || typeof host.attachShadow !== "function") return;
+    const root = host.shadowRoot || host.attachShadow({ mode: "open" });
+    root.innerHTML = "<style>" + r.css + "</style>" + r.html;
+  }
+  let slipLookWired = false;
+  function wireSlipLook() {
+    if (slipLookWired) return;
+    slipLookWired = true;
+    ["slipSize", "slipDesign", "slipGrimoire", "slipStore", "slipReturn"].forEach(id => {
+      $(id).addEventListener("change", () => { if (id === "slipSize") fillSlipDesigns($("slipDesign").value); drawSlipPreview(); });
+    });
+  }
   /* #569: the website prints slips from Order Fulfillment's browser print
      window, so here it has only the store name and return address, for
-     anyone (their own, used on the slips of orders their account fetched). */
+     anyone (their own, used on the slips of orders their account fetched);
+     #577: and how they look. */
   async function wireSlipStore() {
     let d;
     try { d = await G.api("/api/slips/store"); } catch (e) { return; }
@@ -834,13 +878,14 @@
       $("slipStore").value = d.storeName || "";
       $("slipStore").placeholder = "Your Mana Pool seller";
       $("slipReturn").value = d.returnAddress || "";
+      fillSlipLook(d, d.choices);
     };
     fill();
     $("slipSave").onclick = async () => {
       $("slipSave").disabled = true;
       UI.setStatus("slipStatus", "Saving…", "work");
       try {
-        d = await G.api("/api/slips/store", { method: "POST", body: { storeName: $("slipStore").value, returnAddress: $("slipReturn").value } });
+        d = await G.api("/api/slips/store", { method: "POST", body: Object.assign(slipLook(), { storeName: $("slipStore").value, returnAddress: $("slipReturn").value }) });
         fill();
         UI.setStatus("slipStatus", "Saved.", "ok");
       } catch (e) { UI.setStatus("slipStatus", e.message, "err"); }
@@ -863,16 +908,17 @@
       $("slipStore").value = s.storeName || "";
       $("slipStore").placeholder = d.username || "";
       $("slipReturn").value = s.returnAddress || "";
+      fillSlipLook(s, d.choices);
       drawSlipNotice(d);
     };
     fill();
     loadSlipPrinters(d.settings.printer);
-    const form = () => ({
+    const form = () => Object.assign({
       printer: $("slipPrinter").value,
       hours: ["slipHour0", "slipHour1", "slipHour2"].map(id => $(id).value).filter(v => v !== "").map(Number),
       storeName: $("slipStore").value.trim() || d.username || "",
       returnAddress: $("slipReturn").value
-    });
+    }, slipLook());
     $("slipSave").onclick = async () => {
       $("slipSave").disabled = true;
       UI.setStatus("slipStatus", "Saving…", "work");
