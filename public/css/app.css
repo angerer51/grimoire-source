@@ -607,6 +607,16 @@ section.tight{padding:12px 14px}
 .grp:not([hidden]) ~ .grp{margin-top:30px}
 .grp > .sec-head{margin-bottom:8px}
 .grp > .sec-head h3{font-size:14px}
+/* Collapsible .grp (#581, UI.collapsibleGroups): the heading is a button. */
+.grp-toggle{display:inline-flex;align-items:center;gap:7px;background:none;border:0;padding:2px 4px;margin:-2px -4px;
+  color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;border-radius:var(--radius-sm)}
+.grp-toggle:hover{color:var(--gold)}
+.grp-toggle .ic{width:15px;height:15px;transition:none}
+.grp.collapsed .grp-toggle .ic{transform:rotate(-90deg)}
+.grp-status{display:none;margin-right:auto}
+.grp-status.bad{color:var(--neg)}
+.grp.collapsed .grp-status{display:inline}
+.grp.collapsed > .sec-head{margin-bottom:0}
 .grid2.grp-cols,.grid3.grp-cols{gap:26px 34px;align-items:start}
 .grid2.grp-cols > .grp,.grid3.grp-cols > .grp{margin-top:0}
 
@@ -1136,7 +1146,14 @@ table.list.stack-sm td{white-space:normal;padding-top:4px;padding-bottom:4px}
 .mp-ship-wrap{margin-top:12px}
 .mp-ship-all+.mp-ship-wrap{margin-top:0}
 /* Settings -> Integrations: Mana Pool activity (#515) */
-.mp-activity{margin-top:16px}
+.mp-activity{min-width:0}
+.mp-activity table.list{width:100%;table-layout:fixed}
+.mp-activity table.list th:nth-child(1){width:185px}
+.mp-activity table.list th:last-child{width:110px}
+.mp-activity table.list td{white-space:normal;overflow-wrap:normal;height:auto}
+.mp-activity table.list td:nth-child(2),.mp-activity table.list td.hide-sm{overflow-wrap:anywhere}
+.mp-activity table.list td:last-child .pill,.mp-activity table.list td:last-child .badge{white-space:nowrap}
+@media(max-width:640px){.mp-activity table.list th:nth-child(1){width:108px}.mp-activity table.list th:last-child{width:104px}}
 .mp-activity > .hint{margin:0 0 8px}
 .mp-activity .form-row{margin-top:8px;align-items:center}
 /* Settings -> Integrations -> Packing slips (#577): paper size, design and the
@@ -1821,8 +1838,8 @@ body.kiosk{display:block;font-size:16px}
   .tr-sides .fields.tr-got{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 }
 .move-box strong{font-size:13px;letter-spacing:-.01em}
-.move-box .row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
-.move-box .row label{flex:1;margin:0;min-width:118px}
+.move-box .row,#paneIntegrations .grp .row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.move-box .row label,#paneIntegrations .grp .row label{flex:1;margin:0;min-width:118px}
 .idgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:11px}
 .idgrid label{margin:0;min-width:0}
 .qgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}

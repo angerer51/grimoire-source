@@ -227,9 +227,11 @@
         <div class="hint" style="margin-top:6px">These are your own credentials, not shared with anyone else who
           signs in here — stored server-side, never sent back to this page once saved.</div>
 
-        <div class="move-box" style="margin-top:10px" id="mpBox">
-          <strong>Mana Pool</strong>
-          <div id="mpState" style="margin-top:6px"></div>
+        <div class="grp" id="mpBox" data-collapse="mp" style="margin-top:22px">
+          <div class="sec-head"><h3><button type="button" class="grp-toggle" aria-expanded="true" aria-controls="mpPanel"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#chevron-down></use></svg> Mana Pool</button></h3>
+          <span class="grp-status muted" id="mpStat"></span></div>
+          <div class="grp-body" id="mpPanel">
+          <div id="mpState"></div>
           <div class="callout warn" id="mpGraceNote" style="margin-top:8px" hidden>
             <span class="cico"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#triangle-alert></use></svg></span>
             <div class="cbody"><h3>Reconnect Mana Pool</h3><span id="mpGraceText"></span></div>
@@ -253,11 +255,15 @@
             account and paste it here. It stays on this computer and is only ever sent to Mana Pool.
             <a href="/help.html#selling-connect-desktop">More in Help</a></div>
 
+          </div>
+        </div>
+
           <!-- #515: every call Grimoire made with this account's Mana Pool access. -->
-          <div class="grp mp-activity" id="mpActGrp" hidden>
-            <div class="sec-head"><h3>Mana Pool activity</h3>
-              <button id="mpActReload" class="small ghost" title="Reload activity" aria-label="Reload activity"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#refresh-cw></use></svg></button>
-            </div>
+          <div class="grp mp-activity" id="mpActGrp" data-collapse="mpact" data-collapse-default="closed" hidden>
+            <div class="sec-head"><h3><button type="button" class="grp-toggle" aria-expanded="true" aria-controls="mpActPanel"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#chevron-down></use></svg> Mana Pool activity</button></h3>
+          <span class="grp-status muted" id="mpActStat"></span>
+              <button id="mpActReload" class="small ghost" title="Reload activity" aria-label="Reload activity"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#refresh-cw></use></svg></button></div>
+            <div class="grp-body" id="mpActPanel">
             <div class="hint">Every call Grimoire made to Mana Pool with your connection, newest first. Kept for 90 days. <a href="/help.html#selling-activity">More in Help</a></div>
             <table class="list" id="mpActTable">
               <thead><tr><th>When</th><th>What</th><th class="hide-sm">Started by</th><th>Result</th></tr></thead>
@@ -267,8 +273,10 @@
           </div>
         </div>
 
-        <div class="move-box" style="margin-top:10px">
-          <strong>Pitney Bowes</strong>
+        <div class="grp" id="pbBox" data-collapse="pb">
+          <div class="sec-head"><h3><button type="button" class="grp-toggle" aria-expanded="true" aria-controls="pbPanel"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#chevron-down></use></svg> Pitney Bowes</button></h3>
+          <span class="grp-status muted" id="pbStat"></span></div>
+          <div class="grp-body" id="pbPanel">
           <div class="row" style="margin-top:8px">
             <label style="flex:1">API key <input id="pbKey" type="password" autocomplete="off" placeholder="leave blank to keep the saved key"></label>
             <label style="flex:1">API secret <input id="pbSecret" type="password" autocomplete="off" placeholder="leave blank to keep the saved secret"></label>
@@ -278,13 +286,16 @@
             <button id="pbSave" class="small">Save Pitney Bowes</button>
             <button id="testPb" class="small ghost">Test shipping</button>
           </div>
+          </div>
         </div>
 
         <!-- #567: desktop Grimoire, the administrator: a slip for each new Mana Pool order, printed by itself.
              #569: the website has only the store name and return address (slips print from Order Fulfillment there).
              #577: both pick the paper size, then the design, and the Grimoire line, with a preview. -->
-        <div class="move-box" style="margin-top:10px" id="slipBox" hidden>
-          <strong>Packing slips</strong>
+        <div class="grp" id="slipBox" data-collapse="slip" hidden>
+          <div class="sec-head"><h3><button type="button" class="grp-toggle" aria-expanded="true" aria-controls="slipPanel"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#chevron-down></use></svg> Packing slips</button></h3>
+          <span class="grp-status muted" id="slipStat"></span></div>
+          <div class="grp-body" id="slipPanel">
           <div class="hint" style="margin-top:4px" data-desktop-only hidden>A packing slip for each new Mana Pool order, printed on this PC's printer by itself at the times you pick.
             <a href="/help.html#packing-slips">More in Help</a></div>
           <div class="hint" style="margin-top:4px" data-hosted-only>How the packing slips you print from the Orders tab look, and what they say at the top.
@@ -315,6 +326,7 @@
           </div>
           <div class="hint" id="slipLast" style="margin-top:6px" data-desktop-only hidden></div>
           <div id="slipStatus" class="status"></div>
+          </div>
         </div>
 
         <div id="intStatus" class="status" style="margin-top:8px"></div>

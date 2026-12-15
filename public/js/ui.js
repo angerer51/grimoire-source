@@ -1518,6 +1518,45 @@ window.UI = (function () {
     show(usable(fromHash()) ? fromHash() : usable(stored()) ? stored() : spec.def);
     return { show, current: () => cur };
   }
+  /* Collapsible sub-groups (#581): each `.grp[data-collapse="key"]` under root
+     has a `button.grp-toggle[aria-controls]` in its .sec-head and a
+     `.grp-body`; the button folds the body away and back. A collapsed group
+     shows just its heading row (and its .grp-status, a short status line the
+     page fills in). Remembered per device and page (localStorage, like
+     pageTabs); data-collapse-default="closed" starts a group collapsed until
+     the person opens it. A link to #id inside (or on) a group unfolds it, on load
+     and on hashchange. Returns { reveal(el), set(key, open) }. */
+  function collapsibleGroups(root, page) {
+    const base = "grimoire.grp." + (page || location.pathname || "") + ".";
+    const groups = Array.from(root.querySelectorAll(".grp[data-collapse]"));
+    const apply = (g, open) => {
+      g.classList.toggle("collapsed", !open);
+      const b = g.querySelector(".grp-toggle");
+      if (b) {
+        b.setAttribute("aria-expanded", open ? "true" : "false");
+        const body = $(b.getAttribute("aria-controls"));
+        if (body) body.hidden = !open;
+      }
+    };
+    for (const g of groups) {
+      const key = g.getAttribute("data-collapse");
+      let saved = null;
+      try { saved = localStorage.getItem(base + key); } catch (e) { /* default */ }
+      apply(g, saved === "open" ? true : saved === "closed" ? false : g.getAttribute("data-collapse-default") !== "closed");
+      const b = g.querySelector(".grp-toggle");
+      if (b) b.addEventListener("click", () => {
+        const open = g.classList.contains("collapsed");
+        apply(g, open);
+        try { localStorage.setItem(base + key, open ? "open" : "closed"); } catch (e) { /* won't stick */ }
+      });
+    }
+    // Unfold the group that holds element el (a link's #target).
+    const reveal = el => { const g = el && el.closest && el.closest(".grp[data-collapse]"); if (g && groups.includes(g)) apply(g, true); };
+    const fromHash = () => { const id = String(location.hash || "").replace(/^#/, ""); if (id && !id.includes("=")) reveal(document.getElementById(decodeURIComponent(id))); };
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return { reveal, set(key, open) { const g = groups.find(x => x.getAttribute("data-collapse") === key); if (g) apply(g, open); } };
+  }
   function lightbox(src, alt) {
     $("lightboxImg").src = src;
     $("lightboxImg").alt = alt || "";
@@ -4852,7 +4891,7 @@ window.UI = (function () {
     mountChrome, boot, go, toast, toastProgress, hideToast, setStatus, skeletonRows, skeletonBlock,
     emptyBlock, emptyRow, planMoreNote, loanLine, wireLoanLines,
     wireCredentialSave, wireCredentialTest, loadPrintingSelect,
-    showModal, hideModal, ensureModal, slideOver, pageTabs, onClose, lightbox, topModal, confirmDialog, promptDialog,
+    showModal, hideModal, ensureModal, slideOver, pageTabs, collapsibleGroups, onClose, lightbox, topModal, confirmDialog, promptDialog,
     chime, playChing,
     CardPanel, Autocomplete, Grid, openManage, openQuery, readQueryForm, writeQueryForm,
     showHoverPreview, positionHoverPreview, hideHoverPreview, wireHoverPreview, wireArtHover,

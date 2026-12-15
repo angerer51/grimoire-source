@@ -585,6 +585,10 @@
       (registrationLine ? "<br>" + registrationLine : "");
 
     renderManapool(mp);
+    const mpBad = mp.featureOn && !mp.paste && ((mp.legacy && mp.appReady) || mp.dead);
+    $("mpStat").classList.toggle("bad", !!mpBad);
+    $("mpStat").textContent = mpBad ? "Reconnect needed: see details" : $("mpState").textContent.trim();
+    $("pbStat").textContent = !d.pitneyBowes.featureOn ? "Off" : (d.pitneyBowes.hasKey && d.pitneyBowes.hasSecret) ? "Connected" : "Not connected";
     $("mpActGrp").hidden = !mp.featureOn;
     if (mp.featureOn) loadMpActivity();
     $("pbShipper").value = d.pitneyBowes.shipperId || "";
@@ -713,7 +717,7 @@
       return;
     }
     body.innerHTML = mpActRows.slice(0, mpActShown).map(r => "<tr>" +
-      "<td>" + G.esc(mpActWhen(r)) + "</td>" +
+      "<td>" + G.esc(mpActWhen(r)).replace(/ ([AP]M)/g, "&nbsp;$1") + "</td>" +
       "<td>" + G.esc(r.action) + (r.count > 1 ? ' <span class="muted">×' + r.count.toLocaleString() + "</span>" : "") + "</td>" +
       '<td class="hide-sm">' + G.esc(r.trigger) + "</td>" +
       "<td>" + mpActResult(r.result, r.quiet) + "</td></tr>").join("");
@@ -927,6 +931,9 @@
       $("slipReturn").value = s.returnAddress || "";
       fillSlipLook(s, d.choices);
       drawSlipNotice(d);
+      const bad = s.on && d.run && (d.run.error || d.run.fetchError);
+      $("slipStat").classList.toggle("bad", !!bad);
+      $("slipStat").textContent = bad ? "Didn't print: see details" : s.on ? "On" + (s.hours.length ? ", printing at " + s.hours.map(hourName).join(", ") : "") : "Off";
     };
     fill();
     loadSlipPrinters(d.settings.printer);
@@ -1734,7 +1741,9 @@
     if (first) {
       try { history.replaceState(history.state, "", location.pathname + location.search + "#tab=" + first.owner.id); } catch (e) { /* falls back to the remembered tab */ }
     }
+    const groups = UI.collapsibleGroups($("paneIntegrations"), "settings");
     const tabs = UI.pageTabs({ tabs: TABS, def: "account" });
+    if (first) groups.reveal(first.el);
     if (first && first.el.scrollIntoView) first.el.scrollIntoView();
     // The same link followed while already on Settings (the bell's "Choose what
     // you hear about"): no reload, so switch tab and scroll here too.
@@ -1742,6 +1751,7 @@
       const a = anchorTab();
       if (!a) return;
       tabs.show(a.owner.id);
+      groups.reveal(a.el);
       if (a.el.scrollIntoView) a.el.scrollIntoView();
     });
   });
