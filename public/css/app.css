@@ -1818,6 +1818,9 @@ body.kiosk{display:block;font-size:16px}
 .wn-shot{margin:0 0 12px;height:360px;display:flex;align-items:center;justify-content:center;
   background:var(--panel2);border:1px solid var(--line-soft);border-radius:var(--radius);padding:8px}
 .wn-shot img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
+.wn-action{font-size:12.5px;font-weight:600;color:var(--blue);padding:0 12px;gap:6px;min-height:var(--ctl-h);display:inline-flex;align-items:center;border:1px solid var(--blue-dim);border-radius:var(--radius-xs);text-decoration:none;margin-right:8px}
+.wn-action:hover{background:var(--panel2)}
+.wn-action[hidden]{display:none}
 .wn-text{margin:0 0 8px;line-height:1.5;min-height:4.5em;color:var(--text-dim)}
 .wn-list .ftext{white-space:normal;overflow:visible}
 .wn-list .feed-row{align-items:center}

@@ -19,10 +19,10 @@ const ID = "mp-mark-shipped";
 // #476: the second tutorial. The #455 tests below treat it as finished unless
 // a test passes shipDue, so they keep testing one tutorial at a time.
 const SHIP = "shipping-costs";
-const withShip = (prefs, due, ptDue, mpcDue, rpDue, mpaDue) => {
+const withShip = (prefs, due, ptDue, mpcDue, rpDue, mpaDue, daDue) => {
   const p = Object.assign({}, prefs || {});
   p.whatsNewDone = [].concat(p.whatsNewDone || [], due ? [] : [SHIP], ptDue ? [] : [PT], mpcDue ? [] : [MPC], rpDue ? [] : [RP],
-    mpaDue ? [] : [MPA], [MPP, SD, SS]);
+    mpaDue ? [] : [MPA], daDue ? [] : [DA], [MPP, SD, SS]);
   return p;
 };
 // #497: the third tutorial, also treated as finished here (it has its own test below).
@@ -39,24 +39,26 @@ const MPP = "mp-processing";
 const SD = "slip-designs";
 // #578: packing slip sizes, always finished here too (a plain step-card tutorial).
 const SS = "slip-sizes";
-const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP && x !== SD && x !== SS);
+// #584: the desktop app nudge, finished here unless a test passes daDue.
+const DA = "desktop-app";
+const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP && x !== SD && x !== SS && x !== DA);
 const OLD = "2026-01-01T00:00:00Z";
 
 async function open(o) {
   const opts = o || {};
   const org = !!opts.org;
   const user = { id: "u1", username: "u", createdAt: opts.createdAt === undefined ? OLD : opts.createdAt,
-    orgId: org ? "o1" : null, orgRole: org ? "staff" : null };
+    orgId: org ? "o1" : null, orgRole: org ? (opts.orgRole || "staff") : null };
   const mp = Object.assign({ featureOn: true, hasToken: true }, opts.manapool || {});
   const page = loadPage(null, {
     realUI: true,
     routes: async url => {
       if (url === "/api/meta") return { version: "test", restart: null };
-      if (url === "/api/auth/me") return { user, personalPrefs: org ? withShip(opts.personalPrefs, opts.shipDue, opts.ptDue, opts.mpcDue, opts.rpDue, opts.mpaDue) : null };
+      if (url === "/api/auth/me") return { user, desktop: !!opts.desktop, personalPrefs: org ? withShip(opts.personalPrefs, opts.shipDue, opts.ptDue, opts.mpcDue, opts.rpDue, opts.mpaDue, opts.daDue) : null };
       if (url === "/api/collection") {
         return { rev: 1, savedAt: null, owner: org ? "store:st1" : "u1",
           state: { cards: [{ id: "c1", name: "X", set: "s", collector: "1", quantity: 1 }], pickLists: opts.pickLists || [],
-            settings: Object.assign({ tutorialSeen: true }, org ? opts.settings || {} : withShip(opts.settings, opts.shipDue, opts.ptDue, opts.mpcDue, opts.rpDue, opts.mpaDue)) } };
+            settings: Object.assign({ tutorialSeen: true }, org ? opts.settings || {} : withShip(opts.settings, opts.shipDue, opts.ptDue, opts.mpcDue, opts.rpDue, opts.mpaDue, opts.daDue)) } };
       }
       if (url === "/api/integrations") return { manapool: mp };
       return {};
@@ -272,4 +274,43 @@ test("#515: the Mana Pool activity tutorial is for Mana Pool sellers; pictures i
   assert.equal(seller.page.$("wnTitle").textContent, "See what Grimoire did on your Mana Pool");
   const none = await open({ org: true, mpaDue: true, personalPrefs: done, manapool: { hasToken: false } });
   assert.equal(none.shown, false, "no Mana Pool: no tutorial");
+});
+
+test("#584: the desktop app card: owners and solo accounts get Show me how, staff are told the owner decides", async () => {
+  const fs = require("fs");
+  for (const n of [1, 2, 3, 4]) assert.ok(fs.existsSync(path.join(__dirname, "..", "public", "img", "whats-new-desktop-app-" + n + ".webp")));
+  const done = { whatsNewDone: [ID] };
+  // An account made long before the release still gets it (#562's createdAt rule).
+  const solo = await open({ daDue: true, settings: done, manapool: { featureOn: false } });
+  assert.equal(solo.shown, true, "an existing solo account gets it, Manapool or not");
+  assert.equal(solo.page.$("wnTitle").textContent, "Grimoire on your own computer");
+  assert.equal(solo.page.$("wnAction").hidden, true, "no link on the first steps");
+  assert.match(solo.page.$("wnText").textContent, /free download for Windows/);
+  next(solo.page); next(solo.page);
+  assert.equal(solo.page.$("wnAction").hidden, false);
+  assert.match(solo.page.$("wnAction").innerHTML, /^Show me how/);
+  assert.equal(solo.page.$("wnAction").href, "/site/moving.html");
+  assert.equal(solo.page.$("wnImg").src, "/img/whats-new-desktop-app-3.webp");
+  assert.match(solo.page.$("wnAction").innerHTML, /external-link/);
+  for (const role of ["staff", "manager"]) {
+    const m = await open({ org: true, orgRole: role, daDue: true, personalPrefs: done, manapool: { featureOn: false } });
+    assert.equal(m.shown, true, "everyone signed in gets it, staff included");
+    next(m.page);
+    assert.match(m.page.$("wnText").textContent, /owner decides whether the store moves/);
+    next(m.page);
+    assert.equal(m.page.$("wnAction").hidden, true, "no link to an export they can't run");
+    assert.doesNotMatch(m.page.$("wnText").textContent, /Show me how|Download everything/);
+    assert.equal(m.page.$("wnImg").src, "/img/whats-new-desktop-app-4.webp", "a picture without the Download everything button");
+  }
+  const owner = await open({ org: true, orgRole: "owner", daDue: true, personalPrefs: done, manapool: { featureOn: false } });
+  next(owner.page); next(owner.page);
+  assert.equal(owner.page.$("wnAction").hidden, false, "a store's owner gets the guide");
+});
+
+test("#584: never on desktop Grimoire, and not for an account made after it shipped", async () => {
+  const done = { whatsNewDone: [ID] };
+  const desk = await open({ desktop: true, daDue: true, settings: done, manapool: { featureOn: false } });
+  assert.equal(desk.shown, false, "desktop copies never show it");
+  const fresh = await open({ daDue: true, createdAt: "2027-01-01T00:00:00Z", settings: done, manapool: { featureOn: false } });
+  assert.equal(fresh.shown, false);
 });

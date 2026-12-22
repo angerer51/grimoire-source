@@ -99,6 +99,9 @@ window.UI = (function () {
   // gated on already being in an org) - org.html itself handles both the
   // "not in one yet" and "already a member" states. BACKLOG.md #9.
   const NAV_ORG = { href: "/org.html", label: "Organization", match: ["/org.html"] };
+  // #584: only a store's owner (or a solo account) can download the whole account to move it.
+  const isMoveOwner = () => !(G.me && G.me.orgId && G.me.orgRole !== "owner");
+  const desktopGuideHref = () => (isMoveOwner() ? "/site/moving.html" : "/site/install.html");
 
   // Bucket fold state is per-browser, not per-collection - a plain
   // localStorage set of pinned-open bucket ids, read fresh on every page
@@ -688,6 +691,19 @@ window.UI = (function () {
           const links = $("accountNavWrap").querySelector(".nav-links");
           links.insertBefore(a, links.querySelector(".side-profile"));
         }
+      }
+      // #584: a lasting way to the desktop app, on the website only (desktop copies are the app).
+      // A store's owner or a solo account goes on to the moving guide; managers and staff get the download guide.
+      if (!G.desktop && !$("appNav").querySelector(".desktop-app-link")) {
+        const a = document.createElement("a");
+        a.className = "desktop-app-link";
+        a.href = desktopGuideHref();
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.innerHTML = "Get the desktop app " + icon("external-link");
+        a.title = "Grimoire also runs on your own computer: free, and your data stays there";
+        const links = $("accountNavWrap").querySelector(".nav-links");
+        links.insertBefore(a, links.querySelector(".side-profile"));
       }
       openNavForNewAccount(u);
       if (u && u.orgId) loadStoreSwitcher();
@@ -4276,6 +4292,8 @@ window.UI = (function () {
                  createdAt from their file). A release that slips past the date
                  misses only accounts made in between, so move the date.
        audience  a WHATS_NEW_AUDIENCE key
+       steps may also carry textMember and imgMember (wording and picture for a store's manager or staff)
+                 and action { label, href, ownerOnly } (a link beside Next) (#584)
        title, summary (one sentence, for the Help list)
        hosted    optional: true for a tutorial about something only the hosted
                  site has; desktop Grimoire (#519) never shows or lists it
@@ -4412,6 +4430,27 @@ window.UI = (function () {
         { img: "/img/whats-new-slip-sizes-2.webp", w: 726, h: 394,
           alt: "The same box with Paper size 4 × 6 label and Design Short thank-you (no prices): the preview is a tall, narrow label.",
           text: "Pick 4 × 6 label to print one order per label on a label printer. In Grimoire on your own computer, it prints on the printer's own 4 × 6 paper size; if the printer has none, nothing prints and Grimoire tells you. Press Save packing slips to keep your choice." }
+      ] },
+    // #584: the one-time nudge toward the desktop app. A step can word itself for a store's
+    // manager or staff (textMember) and offer a link only an owner or solo account gets (action.ownerOnly).
+    { id: "desktop-app", released: "2026-12-21", audience: "everyone", hosted: true,
+      title: "Grimoire on your own computer",
+      summary: "Grimoire is also a free download that runs on your own computer, with your data staying there. The website keeps working too.",
+      steps: [
+        { img: "/img/whats-new-desktop-app-1.webp", w: 744, h: 256,
+          alt: "Grimoire's front page: Use it online on the left, and Download it on the right with a Download for Windows button.",
+          text: "Grimoire is now also a free download for Windows. It runs on your own computer, and your data stays on it. The website keeps working too, so nothing changes unless you want it to." },
+        { img: "/img/whats-new-desktop-app-2.webp", w: 784, h: 444,
+          alt: "The Moving to the download guide: a short list of steps for bringing your account over.",
+          text: "Moving over takes one file: you download everything in your account, then bring it in on your computer. Cards, bins, receipts, customers and settings all come with you.",
+          textMember: "Your store's owner decides whether the store moves, and does it: only the owner can download the whole store. Nothing for you to do." },
+        { img: "/img/whats-new-desktop-app-3.webp", w: 766, h: 217,
+          alt: "Settings, Data tab: Move to desktop Grimoire, with a Download everything button.",
+          text: "The move itself is in Settings, Data tab, Move to desktop Grimoire. Press Show me how for the step-by-step guide. You can find it again any time under Get the desktop app in the menu.",
+          imgMember: { img: "/img/whats-new-desktop-app-4.webp", w: 784, h: 354,
+            alt: "The install guide: Install Grimoire on Windows, with a Download for Windows button." },
+          textMember: "Want to see it for yourself? Get the desktop app, in the menu, shows how to install it on your own computer.",
+          action: { label: "Show me how", href: "/site/moving.html", ownerOnly: true } }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */
@@ -4472,7 +4511,8 @@ window.UI = (function () {
       '<figure class="wn-shot"><img id="wnImg" alt=""></figure>' +
       '<p class="wn-text" id="wnText"></p>' +
       '<div class="modal-actions"><button type="button" class="ghost" id="wnBack">' + icon("arrow-left") + " Back</button>" +
-      '<span class="spacer"></span><button type="button" class="primary" id="wnNext"></button></div></div>';
+      '<span class="spacer"></span><a class="wn-action" id="wnAction" target="_blank" rel="noopener" hidden></a>' +
+      '<button type="button" class="primary" id="wnNext"></button></div></div>';
     // A replay closes on an outside click; a first showing doesn't (data-must-finish, Esc too).
     el.addEventListener("click", e => { if (e.target === el && !el.hasAttribute("data-must-finish")) hideModal("whatsNewModal"); });
     document.body.appendChild(el);
@@ -4502,7 +4542,18 @@ window.UI = (function () {
         img.src = s.img;
         img.alt = s.alt || "";
         if (s.w && s.h) { img.width = s.w; img.height = s.h; } else { img.removeAttribute("width"); img.removeAttribute("height"); }
-        $("wnText").textContent = s.text;
+        // #584: a step may word itself differently for a store's manager or staff (textMember), and
+        // may offer a link (action) that only a store's owner or a solo account gets (ownerOnly).
+        const member = !isMoveOwner();
+        $("wnText").textContent = member && s.textMember ? s.textMember : s.text;
+        // A manager's or staff's Settings has no Download everything button, so they get a picture without it.
+        const shot = member && s.imgMember ? s.imgMember : s;
+        img.src = shot.img;
+        img.alt = shot.alt || "";
+        if (shot.w && shot.h) { img.width = shot.w; img.height = shot.h; }
+        const act = s.action && !(s.action.ownerOnly && member) ? s.action : null;
+        $("wnAction").hidden = !act;
+        if (act) { $("wnAction").innerHTML = esc(act.label) + " " + icon("external-link"); $("wnAction").href = act.href; }
         $("wnBack").hidden = si === 0;
         $("wnNext").innerHTML = si < t.steps.length - 1 ? "Next " + icon("arrow-right") : "Done";
         setTimeout(() => { try { $("wnNext").focus(); } catch (e) {} }, 0);
