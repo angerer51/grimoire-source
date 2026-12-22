@@ -74,7 +74,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.15-06";
+const VERSION = "2026.12.21-01";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -214,7 +214,7 @@ function match(method, pathname) {
 
 /* Pages that need a session. Everything under public/ is listed here rather than
    guessed, so adding a page cannot accidentally publish it. */
-const PUBLIC_PAGES = new Set(["/welcome.html", "/login.html", "/business.html", "/favicon.ico", "/robots.txt"]);
+const PUBLIC_PAGES = new Set(["/welcome.html", "/login.html", "/business.html", "/privacy.html", "/terms.html", "/favicon.ico", "/robots.txt"]);
 const APP_PAGES = new Set([
   "/", "/index.html", "/help.html", "/receive.html", "/receive-sealed.html", "/inventory.html", "/sealed.html", "/locations.html",
   "/putaway.html", "/cycle-count.html", "/listings.html", "/movers.html", "/stats.html", "/lists.html", "/deck-list.html", "/audit-log.html", "/settings.html",

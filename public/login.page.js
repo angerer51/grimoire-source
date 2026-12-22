@@ -49,6 +49,7 @@ function setMode(m) {
     else $(f).removeAttribute("aria-describedby");
   }
   $("digestWrap").hidden = !reg || !!meta.desktop;
+  $("agreeRow").hidden = !reg || !!meta.desktop;
   $("passwordWrap").hidden = forgot || request;
   $("password2Wrap").hidden = !(reg || reset || recover);
   // Open mode still honours a code from an invite link (#135), so it shows

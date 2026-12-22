@@ -1956,6 +1956,8 @@ body.auth{display:flex;align-items:center;justify-content:center;min-height:100v
 .auth-card .hp{position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
 /* The business contact form's heading (business.html, #249). */
 .auth-card .biz-title{font-size:16px;margin:10px 0 6px}
+/* Sign-up's "you agree to the Terms and Privacy Policy" line (#514). */
+.auth-card .agree-row{margin:0 0 12px}
 
 /* ============================== Landing page ============================== */
 /* #237: welcome.html, the public front door. Full-bleed cover banner, the two
@@ -2008,6 +2010,26 @@ main.lp{max-width:none;padding:0}
   .lp-shop{width:calc(100% - 32px);margin:24px auto 40px;padding:18px 16px}
   .lp-shop .lp-btn{width:100%}
 }
+/* #514: the public pages' footer (welcome, privacy, terms): Privacy Policy,
+   Terms of Service, Source code. */
+.lp-foot{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 24px;padding:16px;
+  border-top:1px solid var(--line-soft);font-size:12px}
+.lp-foot a{color:var(--muted);text-decoration:none}
+.lp-foot a:hover,.lp-foot a[aria-current]{color:var(--text)}
+
+/* ============================== Legal pages ============================== */
+/* #514: privacy.html and terms.html, under the landing page's top bar. One
+   column of prose, no boxes: numbered h2s split by a rule, like Help's guide. */
+main.legal{max-width:860px;padding:24px 24px 56px}
+.legal-date{margin:4px 0 16px;color:var(--muted);font-family:var(--mono);font-size:12px;
+  letter-spacing:.06em;text-transform:uppercase}
+main.legal p{line-height:1.65;margin:0 0 12px;max-width:92ch}
+main.legal .deflist{margin-bottom:12px}
+main.legal .doc-toc{margin:16px 0 0}
+main.legal .legal-sec{margin:24px 0 0;padding-top:24px;border-top:1px solid var(--line-soft);scroll-margin-top:16px}
+main.legal .legal-sec h2{margin:0 0 12px}
+main.legal .legal-sec h3{margin:16px 0 8px}
+@media(max-width:760px){main.legal{padding:16px 16px 40px}}
 
 /* ============================== First-run tutorial ============================== */
 .tut-card{width:560px}

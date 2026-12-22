@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Privacy Policy · Grimoire</title>
+<meta name="description" content="Everything the Grimoire website stores, who can see it, how your Mana Pool and Pitney Bowes connections are kept, and what the downloaded app sends.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='2' fill='%23151617'/><rect x='8' y='5' width='17' height='22' rx='1.5' fill='%231d1e21' stroke='%23f26b1d' stroke-width='2'/><path d='M11.6 5.8v20.4' stroke='%23f26b1d' stroke-width='1.6' opacity='.75'/><path d='M18.6 11.4l3.4 4.6-3.4 4.6-3.4-4.6z' fill='%23f26b1d'/></svg>">
+<meta name="theme-color" content="#151617">
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="landing">
+
+<!-- #514: public (PUBLIC_PAGES in server/index.js), no script. Keep every
+     claim here true to the code: section 1 is the list of what the website
+     stores (server/lib/store.js, auth.js and the other server/lib modules,
+     the collection document in core.js, server.log), section 3 follows
+     store.js "Secrets at rest" and mpAuth.js DEFAULT_SCOPES, section 5
+     follows feed.js and updates.js. test/legal.test.js pins the scopes. -->
+<header class="lp-top">
+  <a class="brand" href="/">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <rect x="9" y="5" width="18" height="22" rx="1" fill="#d9d7cf"/>
+      <rect x="5.5" y="4" width="19" height="24" rx="1.5" fill="#1d1e21" stroke="#f26b1d" stroke-width="1.5"/>
+      <path d="M10.2 4.9v22.2" stroke="#f26b1d" stroke-width="1.2" opacity=".75"/>
+      <path d="M17.4 11.2 20.8 16l-3.4 4.8L14 16z" fill="#f26b1d"/>
+      <path d="M17.4 22.7v1.6" stroke="#f26b1d" stroke-width="1.2" opacity=".8"/>
+    </svg>
+    Grimoire
+  </a>
+  <a class="lp-signin" href="/login.html">Sign in</a>
+</header>
+
+<main class="legal">
+  <h1>Privacy Policy</h1>
+  <p class="legal-date">Last updated Dec 21, 2026</p>
+
+  <p>Grimoire keeps track of a Magic: The Gathering collection or a card shop's stock. You can use it two ways: on
+    the <b>website</b>, where your data lives on Grimoire's server, or as a <b>download</b>, where your data stays on
+    your own computer. This page covers both. Grimoire is run by one person, its owner, from the United States, and
+    is meant for people in the United States. The code is public at
+    <a href="https://github.com/angerer51/grimoire-source">github.com/angerer51/grimoire-source</a>, so you can check
+    everything below for yourself.</p>
+
+  <p><b>The short version:</b> everything you put into the website is stored on a server the owner runs, and
+    <b>the owner can see all of it</b>. It is not sold, not used for advertising, and not shared with anyone except
+    the few services the website needs to run (section 2). The download keeps your data on your computer.</p>
+
+  <nav class="doc-toc" aria-label="Sections">
+    <a href="#stored">1. What the website stores</a>
+    <a href="#who">2. Who can see it</a>
+    <a href="#credentials">3. Your Mana Pool and Pitney Bowes connections</a>
+    <a href="#keep">4. How long it's kept, and deleting it</a>
+    <a href="#desktop">5. The downloaded app</a>
+    <a href="#other">6. Cookies, children and changes</a>
+    <a href="#contact">7. Contact</a>
+  </nav>
+
+  <section class="flat legal-sec" id="stored">
+    <h2>1. What the website stores</h2>
+    <p>This is the full list. All of it sits on Grimoire's server, and the owner can see all of it.</p>
+    <ul class="deflist">
+      <li><b>Your account</b>: username, display name, email address if you give one, the date you joined, and your
+        role. Your password is kept only as a scrambled one-way hash (scrypt), so nobody, the owner included, can
+        read it back.</li>
+      <li><b>Two-factor sign-in</b>, if you turn it on: the secret your authenticator app uses (encrypted, see
+        section 3) and one-way hashes of your recovery codes.</li>
+      <li><b>Sign-ins</b>: one record per signed-in device, with when it started, when it was last used and a short
+        description of the browser. Password-reset links waiting to be used are kept as one-way hashes.</li>
+      <li><b>Your collection</b>: cards and sealed product, quantities, condition, where each is stored, what you
+        paid, prices and price rules, receipts, returns, pick tickets, decks and lists, trades made in person, your
+        watch list and your settings. Grimoire also keeps the last 30 or so saved copies of your collection, so a
+        mistake can be undone.</li>
+      <li><b>Activity log</b>: what was done in your collection and by whom, such as cards added, moved or sold.</li>
+      <li><b>Customers</b>, if you run a shop: names, email addresses and whether each agreed to email, phone
+        numbers, notes, and the cards each one wants.</li>
+      <li><b>Mana Pool orders</b>, if you connect Mana Pool: each order's cards, amounts, fees and payout, and the
+        <b>buyer's name and shipping address</b>. These are kept apart from your collection, so they never go out in
+        an export or to a friend you share with.</li>
+      <li><b>Shipping</b>, if you connect Pitney Bowes: the labels you buy, with tracking numbers and costs.</li>
+      <li><b>Packing slips</b>: the shop name, return address and design you pick for them.</li>
+      <li><b>Connections to Mana Pool and Pitney Bowes</b>: the access Grimoire uses to act for you (section 3), and
+        a log of each request Grimoire made to Mana Pool with it (when, what and the result, never a buyer's
+        details), which you can see in Settings → Integrations.</li>
+      <li><b>Friends and sharing</b>: your friends, friend requests, what you share with whom, and trade offers
+        between accounts.</li>
+      <li><b>Notifications</b>: the items in the bell at the top of each page.</li>
+      <li><b>Organizations and stores</b>: which ones you belong to, your role, and invites to join. A store's kiosk
+        screen keeps its own sign-in record, and its staff PIN as a one-way hash.</li>
+      <li><b>Support tickets</b>: what you send through Help and the replies. A bug report or feature request may be
+        copied, with your username but never your email address, into a private GitHub issue so it can be
+        tracked.</li>
+      <li><b>Invite requests and shop enquiries</b>: the name, email address and note you send, and for a shop
+        enquiry the shop's name, its rough size and what it wants to do. While a request is waiting, a scrambled form of the internet (IP) address it came from is kept to stop floods, then dropped.</li>
+      <li><b>Email preferences</b>: whether you get the daily digest.</li>
+      <li><b>Server logs</b>: each sign-in with the username and the IP address it came from, refused sign-ups and
+        sign-ins with their IP address, each invite request and shop enquiry with the IP address it came from, and
+        errors. The log is capped in size, so the oldest lines drop off.</li>
+    </ul>
+    <p>Card details and prices (from Scryfall, MTGJSON and Mana Pool's public sales data) are stored too, but those
+      are public data about cards, not about you. Your browser also keeps a few small preferences on your own device,
+      such as the last tab you had open. In Warehouse Mode the phone's camera only reads the code on a label; the
+      picture never leaves the phone.</p>
+  </section>
+
+  <section class="flat legal-sec" id="who">
+    <h2>2. Who can see it</h2>
+    <ul class="deflist">
+      <li><b>The owner</b>, who runs the server, can see everything in section 1. Nothing is sold, used for
+        advertising, or given to anyone to train AI models.</li>
+      <li><b>The services the website runs on</b>, each only for its job: <b>Hostinger</b> provides the server, in
+        the United States, so everything is stored there; <b>Cloudflare</b> sits in front of the site and handles
+        the secure (HTTPS) connection, so it sees all traffic to and from the site, including your IP address;
+        <b>Resend</b> sends Grimoire's email, so it gets your email address and the emails sent to you; a private
+        <b>GitHub</b> repository gets bug reports and feature requests as described above. Card pictures load in
+        your browser straight from Scryfall's and TCGplayer's image servers, which see your IP address like any
+        website does.</li>
+      <li><b>Mana Pool and Pitney Bowes</b>, only if you connect them, and only what each needs: your listings and
+        orders for Mana Pool, shipment details including the buyer's address for Pitney Bowes.</li>
+      <li><b>People you choose</b>: a friend you share your collection with sees a summary or your card list. If you
+        set <b>Everyone else on this server sees</b> on the Social page to a summary or the full card list, every
+        account on the website sees that much (it starts at nothing). Neither ever shows your locations, costs,
+        history or orders. In an organization, the Owner and Managers see the stores you work
+        in.</li>
+      <li><b>The law</b>: if a court order or subpoena requires it, or to stop fraud or abuse.</li>
+    </ul>
+  </section>
+
+  <section class="flat legal-sec" id="credentials">
+    <h2>3. Your Mana Pool and Pitney Bowes connections</h2>
+    <h3>How you connect</h3>
+    <ul class="deflist">
+      <li><b>Mana Pool</b>: on the website you connect through Mana Pool's own sign-in page and approve what Grimoire
+        may do (older connections used an access token pasted into Settings). Either way, <b>Grimoire never sees your
+        Mana Pool password</b>. You can end the connection any time with <b>Disconnect</b> in Settings →
+        Integrations, or on Mana Pool under <b>Integrations → Connected apps</b>.</li>
+      <li><b>Pitney Bowes</b>: you paste in the API key, secret and shipper ID from your Pitney Bowes account.</li>
+    </ul>
+    <h3>What Grimoire can do on Mana Pool</h3>
+    <ul class="deflist">
+      <li>Read and change your inventory listings. With <b>Connect without listing changes</b>, it doesn't ask to
+        change them.</li>
+      <li>Read and update your orders as a seller, for example to mark one shipped.</li>
+      <li>Read orders you placed as a buyer.</li>
+      <li>Stay connected without asking you to approve it again each time.</li>
+    </ul>
+    <p><b>It has no access to your Mana Pool seller settings or your payouts.</b></p>
+    <h3>How it's stored</h3>
+    <p>Your Mana Pool connection, your Pitney Bowes key and secret, and your two-factor secret are encrypted on the
+      server with AES-256-GCM, and never sent back to your browser once saved.</p>
+    <p>Here is what that does and doesn't protect against. <b>The key that unlocks them is kept on the same
+      server.</b> So the encryption protects you if a single file or a backup copy leaks. It does <b>not</b> protect
+      against someone with full access to the server, and that includes the owner. Grimoire has to unlock your
+      connection to act for you, for example to bring in your orders. If that worries you, limit what you approve on
+      Mana Pool, disconnect when you like, or use the download instead.</p>
+  </section>
+
+  <section class="flat legal-sec" id="keep">
+    <h2>4. How long it's kept, and deleting it</h2>
+    <ul class="deflist">
+      <li>Your account and everything in it are kept for as long as the account exists. The activity log keeps
+        about the last 90 days. A signed-in device is signed out after 7 days unused, and asked for the password at
+        least every 30 days.</li>
+      <li><b>Get a copy</b> of your collection any time: Card Inventory's <b>Export…</b> menu downloads it as a
+        spreadsheet, and a transfer file moves everything to the download.</li>
+      <li><b>Stop email</b>: untick the daily digest in Settings, or use the unsubscribe link in any digest.</li>
+      <li><b>Delete your account</b>: ask the owner (section 7), and the account and its data will be deleted.</li>
+    </ul>
+  </section>
+
+  <section class="flat legal-sec" id="desktop">
+    <h2>5. The downloaded app</h2>
+    <p>When you download Grimoire and run it on your own computer, <b>your data stays on your computer</b>. The
+      owner can't see it, and nothing in it is sent to Grimoire's server. Backups go only where you point them,
+      such as a USB drive or a cloud folder you already use.</p>
+    <p>The app reaches out to the internet only for these, and none of them collects anything personal:</p>
+    <ul class="deflist">
+      <li><b>The price and card data feed</b>: once a day it downloads card data, prices, price history and Mana Pool
+        sales counts from Grimoire's server. The request carries nothing about you or your shop: no account, no ID,
+        no cookie, no list of your cards. Like any website, Cloudflare (in front of the server) and the server see your IP address; the server holds it in memory
+        briefly to limit how fast one address can download, and never writes it down or logs it. You can turn the
+        feed off in Admin → System; card data then comes straight from Scryfall.</li>
+      <li><b>The update check</b>: once a day it asks GitHub whether a newer version of Grimoire is out. The request
+        carries nothing about you or your shop, though GitHub sees your IP address as it would for any visit. You
+        can turn it off in Admin → System.</li>
+      <li><b>Scryfall</b>, for a few card details the feed doesn't carry. Card pictures load in your browser from
+        Scryfall's and TCGplayer's image servers, as on the website.</li>
+      <li><b>Mana Pool</b>, only if you connect it: you paste in an access token, which stays on your computer and is
+        only ever sent to Mana Pool.</li>
+    </ul>
+    <p>The download has no sign-up agreement and sends no email. Phones you connect for Warehouse Mode talk to your
+      computer over your own Wi-Fi.</p>
+  </section>
+
+  <section class="flat legal-sec" id="other">
+    <h2>6. Cookies, children and changes</h2>
+    <ul class="deflist">
+      <li><b>Cookies</b>: one, <code>grimoire_sid</code>, keeps you signed in. A store's kiosk screen uses one more,
+        <code>grimoire_kiosk</code>. There are no advertising or tracking cookies, and no analytics.</li>
+      <li><b>Children</b>: Grimoire isn't meant for children under 13, and doesn't knowingly collect data from them.
+        If you think a child has made an account, say so (section 7) and it will be deleted.</li>
+      <li><b>Security</b>: no system is perfectly secure. If a breach affects your personal data, you'll be told.</li>
+      <li><b>Changes</b>: a new version of this page is posted here with a new "Last updated" date. A change that
+        matters is also announced in Grimoire.</li>
+    </ul>
+  </section>
+
+  <section class="flat legal-sec" id="contact">
+    <h2>7. Contact</h2>
+    <p>Questions about this page are welcome as
+      <a href="https://github.com/angerer51/grimoire-source/issues">issues on GitHub</a>. Issues there are public, so
+      leave out anything private. For something about your own website account, such as deleting it, use the
+      <b>Support</b> tab in <a href="/help.html#tab=support">Help</a> while signed in: it isn't public.</p>
+  </section>
+</main>
+
+<footer class="lp-foot">
+  <a href="/privacy.html" aria-current="page">Privacy Policy</a>
+  <a href="/terms.html">Terms of Service</a>
+  <a href="https://github.com/angerer51/grimoire-source">Source code</a>
+</footer>
+</body>
+</html>

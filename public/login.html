@@ -53,6 +53,10 @@
     <label id="inviteWrap" hidden>Invite code <input id="invite" autocomplete="off" spellcheck="false"></label>
     <label id="digestWrap" class="row" hidden style="margin-bottom:13px"><input type="checkbox" id="digestOptIn">
       Email me a daily digest - what I did, what moved, and what's new in Grimoire</label>
+    <!-- #514: sign-up only (setMode). -->
+    <p class="hint field-hint agree-row" id="agreeRow" hidden>By creating an account you agree to the
+      <a href="/terms.html" target="_blank" rel="noopener">Terms of Service</a> and
+      <a href="/privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</p>
     <div class="modal-actions">
       <button type="submit" id="submit" class="primary" style="flex:1;justify-content:center">Sign in</button>
     </div>
@@ -75,7 +79,7 @@
     <span id="switchText"></span>
     <button type="button" id="switchBtn"></button>
   </div>
-  <div class="switch home-link"><a href="/welcome.html">What is Grimoire?</a></div>
+  <div class="switch home-link"><a href="/welcome.html">What is Grimoire?</a> · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></div>
 </div>
 
 <script src="/login.page.js"></script>
