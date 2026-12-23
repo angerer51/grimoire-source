@@ -182,6 +182,7 @@
   const COUNTER_STATUS = { open: "open — needs picking", picked: "picked — ready to hand over", shipped: "handed over" };
   const pickStatusText = p => (G.isCounterSale(p) ? COUNTER_STATUS[p.status]
     : p.status === "picked" && p.packedAt ? "packed — ready to ship"
+    : p.status === "picked" && p.stagedAt ? "staged — ready to pack"
     : G.manapoolShipFailed(p) ? "shipped — not sent to Manapool" : STATUS_LABEL[p.status]);
 
   /* The order's human-readable label wherever a pick list is shown, never
@@ -426,7 +427,9 @@
   async function confirmUnticked(lists, shorts, lead, title) {
     const q = G.pickLinesProgress(lists), left = q.total - q.done;
     if (left <= 0 && !shorts) return true;
-    let msg = lead + " This permanently removes the pulled cards from inventory.";
+    // Since #397 a shipped order's cards wait in PICK until Mark shipped; a counter sale still goes at once.
+    let msg = lead + (lists.every(G.isCounterSale) ? " This permanently removes the picked cards from inventory."
+      : " The picked cards move to PICK and stay on stock until the order is marked shipped.");
     if (shorts) msg += "\n\n" + shorts + " line(s) do not have enough copies and will complete short.";
     if (left > 0) msg += "\n\n" + left + " of " + q.total + " lines aren't ticked as picked. Complete anyway?";
     return UI.confirmDialog(msg, { title });
@@ -517,6 +520,9 @@
       if (!ok) tracking = null;
     }
     if (!tracking) return;
+    // Mark shipped takes the picked cards off stock (#397): hear about the floor first (a Stage
+    // moves them to a lane), then read the tickets again by id.
+    if (!await caughtUp("nothing was marked shipped.")) return;
     // A save from another tab may have shipped (or sent) some while the table was up.
     const toShip = picks.map(p => pickById(p.id)).filter(p => p && shippable(p));
     const toRetry = picks.map(p => pickById(p.id)).filter(p => p && retryable(p));
@@ -1136,10 +1142,8 @@
     }
     const rec = (kind === "sealed" ? G.state.sealed : G.state.cards).find(x => x.id === recordId);
     const label = rec ? G.locName(rec.locationId) : "this location";
-    // Copies a picker has in a tote aren't missing, and aren't on the shelf to find.
-    const tote = G.toteWords(G.totesByStack().get(recordId));
     const v = await UI.promptDialog(
-      "How many were actually found at " + label + "? Grimoire expected " + chaseExpected(p, recordId, expected) + "." + (tote ? " " + tote : ""),
+      "How many were actually found at " + label + "? Grimoire expected " + chaseExpected(p, recordId, expected) + ".",
       { title: "Chase pick", value: "0", okLabel: "Correct & re-pick" });
     if (v === null) return;
     if (!await caughtUp(notDone, btn)) return;
@@ -1220,9 +1224,10 @@
     if (p.status === "picked") {
       // A Manapool order can be replaced or cancelled after it's picked (#489):
       // Cancel and put back is always there; once Manapool says so, it's the only action.
-      const hand = G.isManapoolOrderTicket(p) ? inHandLockReason(p) : "";
-      const cancelBtn = G.isManapoolOrderTicket(p)
-        ? '<button id="pickCancelMp" class="danger"' + (hand ? ' disabled title="' + G.esc(hand) + '"' : "") + ">Cancel and put back…</button>" : "";
+      // Picked into its container (#397), any order's ticket can be cancelled: its cards are released.
+      const hand = G.isManapoolOrderTicket(p) || p.shipTakes ? inHandLockReason(p) : "";
+      const cancelBtn = G.isManapoolOrderTicket(p) || p.shipTakes
+        ? '<button id="pickCancelMp" class="danger"' + (hand ? ' disabled title="' + G.esc(hand) + '"' : "") + ">" + (p.shipTakes ? "Cancel order…" : "Cancel and put back…") + "</button>" : "";
       const wireCancel = () => { if (cancelBtn) $("pickCancelMp").onclick = () => cancelPickedOrderUI(p.id); };
       if (G.pickOrderCancelled(p)) {
         box.innerHTML = '<div class="modal-actions" style="margin-top:12px"><span class="spacer"></span>' + cancelBtn + "</div>";
@@ -1242,6 +1247,7 @@
             '<button id="pickShipGrimoire" class="gold">Mark shipped</button></div>';
         $("pickShipGrimoire").onclick = () => shipInGrimoireUI(p);
         wireCancel();
+        addPickedHome(p, box);
         return;
       }
       const estimate = G.estimateShipWeight(p, { envelope: true, packingList: true, pickList: true });
@@ -1273,6 +1279,7 @@
       });
       $("odLabel").onclick = () => createLabel(p);
       $("pickShipGrimoire").onclick = () => shipInGrimoireUI(p);
+      addPickedHome(p, box);
       return;
     }
 
@@ -1341,6 +1348,43 @@
       ". Undo reverses the whole pick.", "ok");
   }
 
+  /* Where a picked ticket's cards are now (#397), above its actions: PICK, a tote
+     or a staging lane, on stock until Ship. With Stage on, the Stage button; and a
+     ticket Manapool already has as shipped says to confirm it here. */
+  function addPickedHome(p, box) {
+    if (!p.shipTakes) return;
+    const where = [...new Set(G.pulledStacks(p).map(s => G.locName(s.r.locationId)))];
+    const cards = G.pulledStacks(p).reduce((n, s) => n + s.r.quantity, 0);
+    const canStage = G.stageOn() && !p.stagedAt && !G.pickOrderCancelled(p) && cards > 0;
+    const flagged = G.shippedOnManapool().includes(p);
+    const html = (flagged ? '<div class="callout warn" style="margin-top:12px"><span class="cico">' + UI.icon("package") + '</span><div class="cbody">' +
+        "<h3>Shipped on Manapool</h3>Manapool has this order as shipped. Confirm it here with Mark shipped: its cards stay on stock until you do.</div></div>" : "") +
+      '<div class="sec-head" style="margin-top:12px"><span class="hint" style="margin:0">' +
+        (cards ? G.esc((p.stagedAt ? "Staged: " : "Picked: ") + cards + " card" + (cards === 1 ? "" : "s") + " in " + where.join(", ") + ", on stock until it ships.")
+          : "Nothing picked for it is on stock.") + "</span>" +
+        (canStage ? '<button id="pickStage">Stage…</button>' : "") + "</div>";
+    box.insertAdjacentHTML("afterbegin", html);
+    if (canStage) $("pickStage").onclick = () => stageOnDesk(p.id);
+  }
+  /* Stage at the desk (#397): every card picked for the ticket into a staging lane
+     (chosen, numbered containers) or STAGE. It frees the pick tote. */
+  async function stageOnDesk(id) {
+    if (!await caughtUp("it wasn't staged.", $("pickStage"))) return;
+    let p = pickById(id);
+    if (!p || p.status !== "picked" || p.stagedAt) { renderPick(); return; }
+    const lanes = G.pickHomeMode() === "containers" ? G.stageLanes() : [];
+    const choose = lanes.length ? { label: "Staging lane", options: lanes.map(l => ({ value: l.id, label: l.name })), value: lanes[0].id } : null;
+    const ok = await UI.confirmDialog("Move " + p.id + "'s cards to " + (choose ? "the staging lane you choose below" : "STAGE") + "? They stay on stock until it ships.",
+      { title: "Stage this order?", okLabel: "Stage", choose });
+    if (!ok) return;
+    p = pickById(id);
+    const lane = p && G.stagePickList(id, choose ? choose.value : null);
+    if (!lane) { renderPick(); UI.toast("It wasn't staged: the ticket changed. It's been updated.", "err"); return; }
+    G.persist("Stage " + id);
+    renderPick();
+    UI.toast(id + " staged in " + lane.name + ".", "ok");
+  }
+
   // The ticket's own Mark shipped (also after weigh & manifest): the same table, one row.
   const shipInGrimoireUI = p => shipTickets([p], {});
 
@@ -1351,6 +1395,7 @@
     if (!gone) return "";
     const what = p.status === "open"
       ? "Don't pick it. Discard this ticket and the copies set aside for it are free to sell again."
+      : p.shipTakes ? "Don't pack or ship it. Cancel order (below) leaves its cards where they are and puts each on the put-away list."
       : "Don't pack or ship it. Cancel and put back (below) puts its cards in a sorting tray with their cost, to shelve with put-away, and takes the sale off the books.";
     return '<div class="callout bad" style="margin-top:12px"><span class="cico">' + UI.icon("triangle-alert") + '</span><div class="cbody">' +
       "<h3>" + G.esc("Order " + (orderLabelFor(p) || G.pickListTag(p)) + " was " + gone + " on Manapool") + "</h3>" +
@@ -1454,11 +1499,40 @@
     }
     return out;
   }
+  /* Picked since #397: nothing left stock, so nothing goes back on. The cards stay
+     where they are, released from the ticket, and each goes on the put-away list
+     (owner, 2026-12-23), to be put away from there, desk or Warehouse Mode. */
+  async function cancelReleaseUI(p) {
+    const id = p.id;
+    const gone = G.pickOrderCancelled(p);
+    const label = orderLabelFor(p) || G.pickListTag(p);
+    const stacks = G.pulledStacks(p);
+    const n = stacks.reduce((s, x) => s + x.r.quantity, 0);
+    const where = [...new Set(stacks.map(x => G.locName(x.r.locationId)))].join(", ");
+    const msg = (gone ? "Manapool has order " + label + " as " + gone + ". " : "Order " + label + ". ") +
+      "Cancel " + id + "?" + (n ? " Its " + n + " card" + (n === 1 ? "" : "s") + " stay in " + where + ", and each goes on the put-away list." : "") +
+      " The ticket goes. Nothing was sold yet, so Accounting doesn't change." +
+      (gone ? "" : G.isManapoolOrderTicket(p) ? "\n\nManapool doesn't say this order was cancelled: only do this if it isn't going out." : "\n\nOnly do this if the order isn't going out.");
+    const ok = await UI.confirmDialog(msg, { title: "Cancel this order?", okLabel: "Cancel order", cancelLabel: "Keep ticket", danger: true });
+    if (!ok) return;
+    if (!await caughtUp("it wasn't cancelled.", $("pickCancelMp"))) return;
+    const now = pickById(id);
+    if (!now || now.status !== "picked") { renderPick(); return; }
+    const out = G.cancelPickedOrder(id, {});
+    if (!out.ok) { UI.toast(out.error, "err"); renderPick(); return; }
+    if (currentPickListId === id) currentPickListId = null;
+    selectedPickIds.delete(id);
+    G.persist("Cancel " + id);
+    renderPick();
+    renderOrders();
+    UI.toast(id + " cancelled." + (out.putBack ? " Put its " + out.putBack + " card" + (out.putBack === 1 ? "" : "s") + " away from " + out.where.join(", ") + " with Putaway or Warehouse Mode's Put away." : ""), "ok");
+  }
   async function cancelPickedOrderUI(id) {
     const notDone = "it wasn't cancelled.";
     if (!await caughtUp(notDone, $("pickCancelMp"))) return;
     let p = pickById(id);
     if (!p || p.status !== "picked") { renderPick(); return; }
+    if (p.shipTakes) { cancelReleaseUI(p); return; }
     const trays = G.sortingTrays();
     const gone = G.pickOrderCancelled(p);
     const label = orderLabelFor(p) || G.pickListTag(p);
@@ -2195,9 +2269,15 @@
       : { kind: "card", set: l.set, collector: l.collector, lang: l.lang || "en",
         finish: l.finish, condition: G.conditionCode(l.condition), name: l.name, qty: l.qty };
   }
-  // `pl` is the order's ticket, if it has one: its own tote is still its own.
+  // Copies already picked for a ticket sit in PICK or a tote, never on the shelf (#397).
+  /* `pl` is the order's ticket, if it has one: copies already picked into its
+     container are its own (#397), so its matching line is allocated as the walk
+     does, keeping them. */
   function orderLineAlloc(l, pl) {
-    return G.allocatePick(orderLineItem(l), { sellFromOnly: true }, G.pickHolders(pl));
+    const item = orderLineItem(l);
+    const own = pl && pl.status === "open" ? pl.lines.find(x => G.pickKey(x) === G.pickKey(item)) : null;
+    if (own && Number(own.qty) === Number(item.qty)) return G.allocatePickLine(pl, own);
+    return G.allocatePick(item, { sellFromOnly: true });
   }
 
   /* Manual, per-order pick-list generation - deliberately NOT automatic.
@@ -2217,7 +2297,7 @@
     // Bulk generate skips these before it ever gets here.
     if (!opts.silent && !G.orderIsOpen(order.status) && !pickListForOrder(order.id)) {
       const ok = await UI.confirmDialog("Order " + (order.label || order.id) + " is " + (order.status || "finished") +
-        " on Manapool, so it has probably already gone out. A pick list reserves its cards, and completing it " +
+        " on Manapool, so it has probably already gone out. A pick list reserves its cards, and marking it shipped " +
         "removes them from inventory again.\n\nGenerate a pick list anyway?",
         { title: "Order already " + (order.status || "finished") + "?", okLabel: "Generate anyway" });
       if (!ok) return null;

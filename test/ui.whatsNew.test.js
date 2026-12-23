@@ -22,7 +22,7 @@ const SHIP = "shipping-costs";
 const withShip = (prefs, due, ptDue, mpcDue, rpDue, mpaDue, daDue) => {
   const p = Object.assign({}, prefs || {});
   p.whatsNewDone = [].concat(p.whatsNewDone || [], due ? [] : [SHIP], ptDue ? [] : [PT], mpcDue ? [] : [MPC], rpDue ? [] : [RP],
-    mpaDue ? [] : [MPA], daDue ? [] : [DA], [MPP, SD, SS]);
+    mpaDue ? [] : [MPA], daDue ? [] : [DA], [MPP, SD, SS, PH]);
   return p;
 };
 // #497: the third tutorial, also treated as finished here (it has its own test below).
@@ -41,7 +41,9 @@ const SD = "slip-designs";
 const SS = "slip-sizes";
 // #584: the desktop app nudge, finished here unless a test passes daDue.
 const DA = "desktop-app";
-const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP && x !== SD && x !== SS && x !== DA);
+// #397: picked cards wait in PICK, always finished here too (a plain step-card tutorial).
+const PH = "pick-home";
+const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP && x !== SD && x !== SS && x !== DA && x !== PH);
 const OLD = "2026-01-01T00:00:00Z";
 
 async function open(o) {
@@ -313,4 +315,29 @@ test("#584: never on desktop Grimoire, and not for an account made after it ship
   assert.equal(desk.shown, false, "desktop copies never show it");
   const fresh = await open({ daDue: true, createdAt: "2027-01-01T00:00:00Z", settings: done, manapool: { featureOn: false } });
   assert.equal(fresh.shown, false);
+});
+
+test("#397: the picked-cards tutorial is for full mode only; pictures in public/img", async () => {
+  const fs = require("fs");
+  for (const n of [1, 2, 3]) assert.ok(fs.existsSync(path.join(__dirname, "..", "public", "img", "whats-new-pick-home-" + n + ".webp")));
+  const done = { whatsNewDone: [ID] };
+  const without = p => Object.assign({}, p, { whatsNewDone: p.whatsNewDone.filter(x => x !== PH) });
+  // withShip marks PH finished; take it back out for this test.
+  const shownFor = async settings => {
+    const page = loadPage(null, { realUI: true, routes: async url => {
+      if (url === "/api/meta") return { version: "test", restart: null };
+      if (url === "/api/auth/me") return { user: { id: "u1", username: "u", createdAt: OLD, orgId: "o1", orgRole: "staff" }, desktop: false,
+        personalPrefs: without(withShip(done)) };
+      if (url === "/api/collection") return { rev: 1, savedAt: null, owner: "store:st1", state: { cards: [], pickLists: [], settings: Object.assign({ tutorialSeen: true }, settings) } };
+      if (url === "/api/integrations") return { manapool: { featureOn: false } };
+      return {};
+    } });
+    page.sandbox.location.pathname = "/index.html";
+    page.sandbox.location.replace = () => {};
+    await page.boot();
+    await settle(10);
+    return (!page.$("whatsNewModal").hidden && page.$("wnTitle").textContent) || false;
+  };
+  assert.equal(await shownFor({}), "Picked cards wait in PICK until the order ships");
+  assert.equal(await shownFor({ simpleMode: true }), false, "Simple mode hides Order Fulfillment, so no tutorial about it");
 });

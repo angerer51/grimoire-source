@@ -158,6 +158,33 @@
         <h3 class="sub-h" style="margin-top:16px">Warehouse Mode</h3>
         <label class="row"><input type="checkbox" id="prefRequireBinScan"> Require bin scan</label>
         <div class="hint" style="margin-top:2px">On: pickers must scan each bin's QR label, or type its name with a reason. Off: a tap confirms the stop, so you don't need labels. A scan still works, and a wrong bin is still refused. <a href="/help.html#warehouse-mode">More in Help</a></div>
+        <label style="margin-top:12px">Where picked cards go until they ship
+          <select id="prefPickHome">
+            <option value="pick">One PICK location, nothing to scan</option>
+            <option value="containers">Numbered totes and carts, scanned to start</option>
+          </select>
+        </label>
+        <label class="row" style="margin-top:8px"><input type="checkbox" id="prefStageOn"> Stage orders: the picker drops them off before the desk packs</label>
+        <div class="hint" style="margin-top:2px">Picked cards stay on stock, not for sale, until the order is marked shipped. <a href="/help.html#pick-home">More in Help</a></div>
+        <div id="prefContainers" hidden>
+          <div class="hint" id="prefContainersHave" style="margin-top:8px"></div>
+          <div class="fields n3" style="margin-top:8px">
+            <label>Tote name <input id="mkTotePrefix" value="TOTE" maxlength="30"></label>
+            <label>How many <input id="mkToteCount" type="number" min="1" max="200" value="10"></label>
+            <button id="mkTotes" type="button">Make totes</button>
+          </div>
+          <div class="fields n3" style="margin-top:8px">
+            <label>Cart name <input id="mkCartName" placeholder="e.g. CART-1" maxlength="40"></label>
+            <label>Totes on it <input id="mkCartCount" type="number" min="1" max="40" value="6"></label>
+            <button id="mkCart" type="button">Make a cart</button>
+          </div>
+          <div class="fields n3" style="margin-top:8px" id="mkLanesRow">
+            <label>Staging lane name <input id="mkLanePrefix" value="LANE" maxlength="30"></label>
+            <label>How many <input id="mkLaneCount" type="number" min="1" max="200" value="4"></label>
+            <button id="mkLanes" type="button">Make staging lanes</button>
+          </div>
+          <div id="prefContainersStatus" class="status"></div>
+        </div>
         <div class="hint" id="prefDocHint">Preferences live in your collection document, so they follow you to any device.</div>
       </section>
 

@@ -652,6 +652,12 @@
     if (!G.simpleMode) {
       const toShip = G.pickLists().filter(G.awaitsShip).length;
       if (toShip) todo("package", toShip, ["order", "orders", " picked, waiting to ship"], "/lists.html", "Open the pick lists");
+      // Picked cards stay on stock until Ship (#397): ones Manapool already shipped, and ones a week old.
+      const mpShipped = G.shippedOnManapool().length;
+      if (mpShipped) todo("triangle-alert", mpShipped, ["order", "orders", " shipped on Manapool: confirm " + (mpShipped === 1 ? "it" : "them") + " here so the cards come off stock"],
+        "/lists.html", "Open the pick lists");
+      const stale = G.pickedNotShipped().length;
+      if (stale) todo("clock", stale, ["order", "orders", " picked over a week ago and not shipped yet"], "/lists.html", "Open the pick lists");
       const overdue = overdueBinCount();
       if (overdue) todo("clipboard-list", overdue, ["location", "locations", " overdue for a count"], "/cycle-count.html", "Start a count");
       if (!cameIn) {   // the "customers want cards that came in" to-do above already says it
@@ -811,5 +817,9 @@
     const draw = () => { renderTiles(); renderAlerts(); };
     G.on("change", draw);
     draw();
+    // Which picked orders Manapool already has as shipped (#397): a to-do to confirm them.
+    if (G.pickLists().some(p => p.status === "picked" && G.isManapoolOrderTicket(p))) {
+      G.loadCancelledOrders().then(changed => { if (changed) renderAlerts(); }).catch(() => { /* the to-do just waits */ });
+    }
   });
 })();

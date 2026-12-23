@@ -259,9 +259,16 @@ const WHOLE_FIELDS = ["settings", "history"];
    nothing is written, and that tab's Keep mine writes absolute numbers,
    which can't take anything twice either.
    The mark only matters inside one save, so the server never stores it
-   (dropCompletionMarks, called by store.writeCollection). */
+   (dropCompletionMarks, called by store.writeCollection).
+
+   Since #397 a ticket that ships keeps its stock until Ship: Finish moves the
+   copies into PICK (a take can then be `added`, a stack the completion made,
+   which an undo removes), and Ship takes them off with a mark of its own
+   (completion.ship). A save whose base had the ticket picked, whose copy shipped
+   it with that mark, while the disk copy is already shipped, is a repeat ship,
+   undone the same way. A Finish and a Ship in one save share one mark. */
 const TAKE_COUNTS = new Set(["quantity", "listedQty", "costQty", "costTotal"]);
-const COMPLETION_FIELDS = ["status", "pickedAt", "revenue", "cogs", "shippingRevenue", "fees", "earnings", "shipCost", "lines", "completion"];
+const COMPLETION_FIELDS = ["status", "pickedAt", "shippedAt", "revenue", "cogs", "shippingRevenue", "fees", "earnings", "shipCost", "lines", "completion"];
 const isDone = p => !!p && (p.status === "picked" || p.status === "shipped");
 const validCompletion = c => !!c && typeof c === "object" && Array.isArray(c.takes);
 const round2 = n => Math.round(n * 100) / 100;
@@ -273,6 +280,9 @@ function repeatCompletions(base, mine, theirs) {
     if (!m || m.id == null || !isDone(m)) continue;
     const b = baseLists.get(m.id), t = theirLists.get(m.id);
     if (b && b.status === "open" && isDone(t)) out.push({ id: m.id, m, b, t });
+    // A repeat ship (#397): only one that took stock carries the mark.
+    else if (b && b.status === "picked" && m.status === "shipped" && t && t.status === "shipped" &&
+      validCompletion(m.completion) && m.completion.ship) out.push({ id: m.id, m, b, t });
   }
   return out;
 }
@@ -328,6 +338,13 @@ function undoRepeatCompletions(base, mine, theirs) {
     if (!validCompletion(c)) { refused.push(r.id); continue; }
     for (const take of c.takes) {
       if (!take || (take.kind !== "cards" && take.kind !== "sealed") || take.id == null) continue;
+      // A stack the completion made (#397, copies into PICK): it goes.
+      if (take.added) {
+        const rows = own(mine, take.kind);
+        const at = rows.findIndex(x => x && x.id === take.id);
+        if (at >= 0) rows.splice(at, 1);
+        continue;
+      }
       const rows = own(mine, take.kind);
       let i = rows.findIndex(x => x && x.id === take.id);
       if (i < 0) {
@@ -352,8 +369,10 @@ function undoRepeatCompletions(base, mine, theirs) {
     for (const f of COMPLETION_FIELDS) {
       if (r.b[f] === undefined) delete list[f]; else list[f] = r.b[f];
     }
-    if (r.m.status === "shipped" && r.t.status === "picked") {
+    // Not a ship that took stock (#397, c.ship): undone, it's for the next Ship to do.
+    if (r.m.status === "shipped" && r.t.status === "picked" && !c.ship) {
       list.status = "shipped";
+      if (r.m.shippedAt !== undefined) list.shippedAt = r.m.shippedAt;
       const bl = own(base, "pickLists");
       const bi = bl.findIndex(x => x && x.id === r.id);
       bl[bi] = Object.assign({}, r.b, { status: "picked" });
@@ -398,7 +417,9 @@ function completionAudit(sent, base, conflicts) {
   for (const p of (sent && Array.isArray(sent.pickLists)) ? sent.pickLists : []) {
     const c = p && p.completion;
     if (!validCompletion(c) || !Array.isArray(c.audit) || undone.has(p.id)) continue;
-    if (isDone(baseLists.get(p.id))) continue;
+    const b = baseLists.get(p.id);
+    // A ship's mark (#397) is new while the base still had the ticket picked.
+    if (c.ship && b && b.status === "picked" ? false : isDone(b)) continue;
     for (const e of c.audit) {
       if (out.length >= AUDIT_MAX) return out;
       if (e && typeof e === "object" && e.id) out.push(e);

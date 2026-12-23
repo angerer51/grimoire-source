@@ -270,8 +270,12 @@
     const destName = G.locName(locId);
     // Stacks already in the destination don't move, and don't count against
     // its free space either.
-    const moving = rows.filter(r => r.locationId !== locId);
-    if (!moving.length) { UI.toast("Those stacks are already in " + destName + ".", "err"); return; }
+    // A stack picked for an order (#397) moves only with its order.
+    const moving = rows.filter(r => r.locationId !== locId && !r.pickedFor);
+    if (!moving.length) {
+      UI.toast(rows.some(r => r.pickedFor) ? "Cards picked for an order move with the order: stage, ship or cancel it on its ticket." : "Those stacks are already in " + destName + ".", "err");
+      return;
+    }
     const stackWord = n => n + " stack" + (n === 1 ? "" : "s");
     // Over the destination's card ceiling: warn with the numbers and let the
     // person go ahead, the same as Locations' "Move all" (#69).
@@ -283,7 +287,7 @@
     if (!ok) return;
     for (const r of moving) {
       const fromName = G.locName(r.locationId);
-      r.locationId = locId;
+      G.fileStack(r, locId);
       G.logAudit({ action: "move", ...G.auditCard(r), qty: 0, oldQty: r.quantity, newQty: r.quantity,
         from: fromName, to: destName, note: "Bulk move" });
     }

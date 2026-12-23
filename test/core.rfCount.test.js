@@ -143,20 +143,29 @@ test("a card found that the book doesn't have is added to the bin, logged as fou
   assert.ok(q.entries.some(e => /Found during cycle count/.test(e.note || "")));
 });
 
-test("copies in a tote stay on the book: the count is of the shelf, as at the desk", async () => {
-  const G = setup();
-  stock(G, "a", 5);
+// A ticket for 2, picked on the floor: the copies move off bin a into PICK (#397).
+function pickTwo(G) {
   const p = G.newPickList({ source: "manual", orderId: "o1", orderLabel: "#1" });
   G.pickLists().push(p);
   G.addToPickList(p.id, { kind: "card", set: "tst", collector: "1", lang: "en", finish: "nonfoil", condition: "NM", name: "Sol Ring", qty: 2 });
-  const rec = G.state.cards[0];
-  p.rfPulls = [{ key: "k", recordId: rec.id, locationId: "a", name: "Sol Ring", qty: 2 }];
+  const t = { kind: "ticket", id: p.id };
+  G.rfConfirmPull(t, G.rfPickWalk(t).next.id);
+  return { p, t };
+}
+
+test("picked copies have left the bin: its book is its shelf, and PICK isn't counted with it", async () => {
+  const G = setup();
+  stock(G, "a", 5);
+  pickTwo(G);
+  const rec = G.state.cards.find(r => r.locationId === "a");
+  assert.equal(rec.quantity, 3);
   const bin = G.rfCountBin("a", "cards");
+  assert.equal(bin.stacks.length, 1);
   assert.equal(G.rfCountMatches("cards", rec.id, 3), true, "3 on the shelf is right");
   const res = await G.rfCountPost({ locationId: "a", kind: "cards", counts: countsOf(bin, 3) });
   assert.equal(res.ok, true);
   assert.equal(res.clean, true);
-  assert.equal(rec.quantity, 5, "the 2 in the tote are still on the book");
+  assert.equal(qtyOf(G, "Sol Ring"), 5, "the 2 in PICK are still on stock");
 });
 
 test("stock that moved while counting refuses the post and changes nothing", async () => {
@@ -195,17 +204,13 @@ test("sealed is counted apart: its own list, its own stamp, found product added"
   assert.equal(G.state.history.filter(h => h.type === "cycle-count-full-sealed").length, 1);
 });
 
-test("a picker's Finish landing mid-count doesn't stop the post: the shelf didn't change", async () => {
+test("a picker's Finish landing mid-count doesn't stop the post: the bin didn't change", async () => {
   const G = setup();
   stock(G, "a", 5);
-  const p = G.newPickList({ source: "manual", orderId: "o1", orderLabel: "#1" });
-  G.pickLists().push(p);
-  G.addToPickList(p.id, { kind: "card", set: "tst", collector: "1", lang: "en", finish: "nonfoil", condition: "NM", name: "Sol Ring", qty: 2 });
-  const rec = G.state.cards[0];
-  p.rfPulls = [{ key: "k", recordId: rec.id, locationId: "a", name: "Sol Ring", qty: 2 }];
+  const { t } = pickTwo(G);
+  const rec = G.state.cards.find(r => r.locationId === "a");
   const bin = G.rfCountBin("a", "cards");
-  rec.quantity = 3;                                    // Finish: the book drops by what was in the tote...
-  p.rfPulls = [];                                      // ...and the tote empties
+  G.rfFinishPicking(t);                                // Finish moves nothing out of a bin since #397
   const res = await G.rfCountPost({ locationId: "a", kind: "cards", counts: countsOf(bin, 3) });
   assert.deepEqual([res.ok, res.clean], [true, true]);
   assert.equal(rec.quantity, 3);

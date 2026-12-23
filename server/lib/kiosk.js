@@ -221,9 +221,10 @@ const normNum = n => String(n == null ? "" : n).trim().toLowerCase().replace(/^0
 const COUNTER_SOURCES = ["walkin", SOURCE]; // core.js COUNTER_SOURCES
 const CONDITIONS = ["NM", "LP", "MP", "HP", "DMG"];
 
-// core.js availableQty: nothing while held on an open receipt; lent copies aren't here.
+// core.js availableQty: nothing while held on an open receipt, or picked for a
+// ticket or waiting to be put away after a cancel (#397); lent copies aren't here.
 function availableQty(c) {
-  if (c && c.held) return 0;
+  if (c && (c.held || c.pickedFor || c.putAway)) return 0;
   const lent = c && Array.isArray(c.loans) ? c.loans.reduce((s, l) => s + (Number(l && l.qty) || 0), 0) : 0;
   return Math.max(0, (Number(c && c.quantity) || 0) - lent);
 }
@@ -300,10 +301,24 @@ function freeStock(state, orders) {
   const prio = id => { const l = locs.get(id); return l ? (l.pickPriority || 0) : 0; };
   const remaining = new Map(cards.map(r => [r.id, availableQty(r)]));
   const lists = (Array.isArray(state && state.pickLists) ? state.pickLists : []).filter(p => p && p.status === "open");
+  // Copies already picked into a container for a line (#397) aren't free anyway:
+  // only the rest of that line still has a claim on a bin.
+  const picked = new Map();
+  for (const r of cards) {
+    if (!r.pickedFor || !r.pickedKey) continue;
+    const k = r.pickedFor + "#" + r.pickedKey;
+    picked.set(k, (picked.get(k) || 0) + (Number(r.quantity) || 0));
+  }
   const lines = [];
   for (const p of lists) {
     const sellOnly = p.source === "manapool" || COUNTER_SOURCES.includes(p.source);
-    for (const it of p.lines || []) if (it && it.kind !== "sealed") lines.push({ it, sellOnly });
+    for (const it of p.lines || []) {
+      if (!it || it.kind === "sealed") continue;
+      const k = p.id + "#" + pickKey(it), have = picked.get(k) || 0;
+      if (have) picked.set(k, Math.max(0, have - (Number(it.qty) || 0)));
+      const qty = Math.max(0, (Number(it.qty) || 0) - have);
+      if (qty) lines.push({ it: have ? Object.assign({}, it, { qty }) : it, sellOnly });
+    }
   }
   for (const it of unpickedOrderLines(state, orders)) lines.push({ it, sellOnly: true });
   if (lines.length) {

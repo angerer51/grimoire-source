@@ -239,6 +239,7 @@ test("sell, refund and restock, resell: the card's cost is charged once, not twi
     G.pickLists().push(pl);
     G.addToPickList(pl.id, Object.assign({ kind: "card", collector: "141", name: "Lightning Bolt", qty: 1, unitPrice: 10 }, card));
     G.completePickList(pl.id);
+    G.markPickListShipped(pl.id); // the sale counts when it ships (#397)
     pl.pickedAt = pickedAt; // pin the sale to a month
     return pl;
   };

@@ -74,17 +74,9 @@
 
   function threshold() { return Number(G.state.settings.cycleCountErrorThreshold) || 10; }
 
-  /* ============================== Copies in a tote (#395) ==============================
-     Pulled in Warehouse Mode: off the shelf, still on the book until Finish. Every
-     tab asks about the shelf, and says so next to a stack that has any. */
-  const toteLine = t => (t && t.qty ? '<div class="short-tag toteNote" style="min-width:11em">' + G.esc(G.toteWords(t)) + "</div>" : "");
-  function renderToteCallout(hostId, rows) {
-    const cards = rows.reduce((n, r) => n + (r.tote ? r.tote.qty : 0), 0);
-    $(hostId).innerHTML = !cards ? "" :
-      '<div class="callout warn"><span class="cico">' + UI.icon("triangle-alert") + '</span><div class="cbody"><h3>' +
-      cards + (cards === 1 ? " copy" : " copies") + " from this bin " + (cards === 1 ? "is" : "are") + " in a tote</h3>" +
-      "Book qty here is what should be on the shelf. Count only the shelf: the book keeps what's in a tote until picking finishes.</div></div>";
-  }
+  /* Copies picked on the floor leave the bin's stack right away (#397), so the book
+     qty here is the shelf. A pick landing while a bin is open changes it: the rows
+     below are patched, and Apply stops on any stack that moved. */
   /* A desk page only hears of a pull on the floor when it asks (G.catchUp). Asked
      when a bin opens, so the screen starts right, and again right before Apply,
      where no answer means the count isn't applied: what's typed stays on screen. */
@@ -105,7 +97,7 @@
      loses its cursor, and the next digit lands in front of the number (3 becomes 35).
      Only what changed is touched, row by row, and a box nobody needs to change is left
      exactly as it is, value, selection and cursor. A row's number can only be replaced
-     if it's typed and its tote moved, or untouched and its expected number moved.
+     if its expected number moved (a pick took copies out, or a move), typed or not.
      If that's the box the cursor is in, the cursor leaves it, so the next key can't
      land in a number nobody chose, and the message names the card. `movedWhileOpen`
      lets an Apply pressed during the same catch-up know it mustn't go on. The
@@ -114,9 +106,7 @@
   let movedWhileOpen = 0;
   function patchRows(t, fresh) {
     const rows = t.rows();
-    const held = x => (x ? x.qty : 0);
-    const toteOf = r => (r.tote ? r.tote.qty + ":" + r.tote.by.join() : "");
-    const sameRow = (a, b) => a.bookQty === b.bookQty && toteOf(a) === toteOf(b);
+    const sameRow = (a, b) => a.bookQty === b.bookQty;
     if (rows.length === fresh.length && rows.every((r, i) => r.recordId === fresh[i].recordId && sameRow(r, fresh[i]))) return;
     const body = t.body();
     const trs = new Map([...body.querySelectorAll("tr[data-rec]")].map(tr => [tr.dataset.rec, tr]));
@@ -135,8 +125,6 @@
       merged.push(n);
       if (!tr || sameRow(r, n)) continue;
       tr.querySelector("td.num").textContent = n.bookQty;
-      tr.querySelector(".toteSlot").innerHTML = toteLine(n.tote);
-      if (typed ? held(r.tote) === held(n.tote) : r.bookQty === n.bookQty) continue;
       box.value = n.bookQty;
       if (box === active) box.blur();
       if (typed || box === active) cleared.push(n.name);
@@ -159,23 +147,21 @@
   function refreshFull() {
     const binId = $("fcBin").value;
     if (binId) patchRows({ body: () => $("fcBody"), inputClass: "fcCounted", rowHtml: fcRowHtml, wire: wireFcRow, rows: () => fcRows, redraw: renderFcBody,
-      show: rows => { fcRows = rows; showFcHdr(); renderToteCallout("fcTote", fcRows); } }, fullRows(binId));
+      show: rows => { fcRows = rows; showFcHdr(); } }, fullRows(binId));
   }
   function refreshSealed() {
     const binId = $("scBin").value;
     if (binId) patchRows({ body: () => $("scBody"), inputClass: "scCounted", rowHtml: scRowHtml, wire: () => {}, rows: () => scRows, redraw: renderScBody,
-      show: rows => { scRows = rows; showScHdr(); renderToteCallout("scTote", scRows); } }, sealedRows(binId));
+      show: rows => { scRows = rows; showScHdr(); } }, sealedRows(binId));
   }
-  /* Copies pulled or put back while the count was on screen change what the shelf
+  /* Copies picked or put back while the count was on screen change what the shelf
      should hold, so a number typed before that can't be trusted. Stops, redraws
      those rows and says which; every other row keeps what was typed. */
-  function totesMoved(rows, inputClass, shelfOf, redraw) {
-    const totes = G.totesByStack();
-    const held = t => (t ? t.qty : 0);
-    const moved = rows.filter(r => held(totes.get(r.recordId)) !== held(r.tote));
+  function shelfMoved(rows, inputClass, shelfOf, redraw) {
+    const moved = rows.filter(r => shelfOf(r) !== r.bookQty);
     if (!moved.length) return false;
     for (const inp of document.querySelectorAll("." + inputClass)) rows[Number(inp.dataset.i)].typed = inp.value;
-    for (const r of moved) { r.tote = totes.get(r.recordId) || null; r.bookQty = shelfOf(r, totes); delete r.typed; }
+    for (const r of moved) { r.bookQty = shelfOf(r); delete r.typed; }
     redraw();
     sayMoved(moved.map(r => r.name));
     return true;
@@ -219,8 +205,7 @@
   function resultBadge(result) {
     if (result.status === "match") return '<span class="ok-tag">' + UI.icon("check") + " in this bin</span>";
     if (result.status === "elsewhere") return '<span class="short-tag">' + UI.icon("x") + " book says " + G.esc(G.locName(result.locationId)) + "</span>";
-    if (result.status === "zero") return '<span class="short-tag">' + UI.icon("x") +
-      (result.inTote ? " book says none on the shelf here: " + result.inTote + " in a tote" : " book says qty 0 here") + "</span>";
+    if (result.status === "zero") return '<span class="short-tag">' + UI.icon("x") + " book says qty 0 here</span>";
     return '<span class="short-tag">' + UI.icon("x") + " not in inventory at all</span>";
   }
 
@@ -299,11 +284,10 @@
     $("bfListSection").hidden = !bfSample.length;
     if (!bfSample.length) return;
     $("bfHdr").textContent = "— " + bfSample.length + " to find";
-    const totes = G.totesByStack();
     $("bfBody").innerHTML = bfSample.map((r, i) =>
       '<tr class="click">' + UI.artThumbTd(r.imageUrl) +
-      '<td class="card-name">' + UI.cardLink(r) + toteLine(totes.get(r.id)) + "</td><td>" + G.esc(G.printingLabel(r.set, r.collector, r.setName)) + "</td>" +
-      "<td>" + finishText(r.finish) + "</td><td class=\"num\">" + G.shelfQty(r, totes) + "</td>" +
+      '<td class="card-name">' + UI.cardLink(r) + "</td><td>" + G.esc(G.printingLabel(r.set, r.collector, r.setName)) + "</td>" +
+      "<td>" + finishText(r.finish) + "</td><td class=\"num\">" + G.shelfQty(r) + "</td>" +
       "<td><label class=\"row\"><input type=\"checkbox\" class=\"bfFound\" data-i=\"" + i + "\"> Found</label></td></tr>"
     ).join("");
     $("bfBody").querySelectorAll("tr").forEach((tr, i) => {
@@ -342,11 +326,10 @@
   let fcNewRows = [];
 
   function fullRows(binId) {
-    const totes = G.totesByStack();
     return G.stacksInLocation(binId).map(r => ({
       recordId: r.id, name: r.name, set: r.set, collector: r.collector, setName: r.setName,
-      lang: r.lang, finish: r.finish, condition: r.condition, tote: totes.get(r.id) || null,
-      bookQty: G.shelfQty(r, totes)   // on the shelf: lent copies and copies in a tote aren't there to count
+      lang: r.lang, finish: r.finish, condition: r.condition,
+      bookQty: G.shelfQty(r)   // on the shelf: lent copies aren't there to count
     }));
   }
   const showFcHdr = () => { $("fcHdr").textContent = "— " + fcRows.length + " stack" + (fcRows.length === 1 ? "" : "s"); };
@@ -364,7 +347,7 @@
   function fcRowHtml(r, i) {
     const rec = G.state.cards.find(x => x.id === r.recordId);
     return '<tr data-rec="' + G.esc(r.recordId) + '" class="' + (rec ? "click" : "") + '">' + UI.artThumbTd(rec ? rec.imageUrl : "") +
-      '<td class="card-name">' + UI.cardLink(r) + '<div class="toteSlot">' + toteLine(r.tote) + "</div></td><td>" + G.esc(G.printingLabel(r.set, r.collector, r.setName)) + "</td>" +
+      '<td class="card-name">' + UI.cardLink(r) + "</td><td>" + G.esc(G.printingLabel(r.set, r.collector, r.setName)) + "</td>" +
       "<td>" + finishText(r.finish) + "</td><td>" + G.esc(G.CONDITION_NAMES[r.condition] || r.condition) + "</td>" +
       '<td class="num">' + r.bookQty + '</td>' +
       '<td class="num"><input type="number" min="0" class="fcCounted" data-i="' + i + '" value="' + G.esc(r.typed != null ? r.typed : r.bookQty) + '" style="width:70px"></td></tr>';
@@ -381,7 +364,6 @@
     };
   }
   function renderFcBody() {
-    renderToteCallout("fcTote", fcRows);
     $("fcBody").innerHTML = fcRows.length ? fcRows.map(fcRowHtml).join("") : UI.emptyRow(7, { icon: "locations", title: "Nothing in this bin." });
     $("fcBody").querySelectorAll("tr").forEach((tr, i) => wireFcRow(tr, fcRows[i]));
   }
@@ -456,8 +438,8 @@
     const current = await caughtUp($("fcApply"));
     $("fcApply").disabled = false;
     if (!current || movedWhileOpen !== moves) return;
-    const shelfOf = (r, totes) => { const rec = G.state.cards.find(x => x.id === r.recordId); return rec ? G.shelfQty(rec, totes) : 0; };
-    if (totesMoved(fcRows, "fcCounted", shelfOf, renderFcBody)) return;
+    const shelfOf = r => { const rec = G.state.cards.find(x => x.id === r.recordId); return rec ? G.shelfQty(rec) : 0; };
+    if (shelfMoved(fcRows, "fcCounted", shelfOf, renderFcBody)) return;
     const counted = [...document.querySelectorAll(".fcCounted")];
     const rows = counted.map(inp => ({ recordId: fcRows[Number(inp.dataset.i)].recordId, countedQty: inp.value }));
     const changed = rows.filter((row, i) => Number(row.countedQty) !== fcRows[i].bookQty).length;
@@ -495,11 +477,10 @@
   let scNewRows = [];
 
   function sealedRows(binId) {
-    const totes = G.totesByStack();
     return G.sealedStacksInLocation(binId).map(r => ({
       recordId: r.id, name: r.name, setCode: r.setCode, tcgplayerProductId: r.tcgplayerProductId,
-      manapoolProductId: r.manapoolProductId, price: r.price, tote: totes.get(r.id) || null,
-      bookQty: G.shelfQty(r, totes)
+      manapoolProductId: r.manapoolProductId, price: r.price,
+      bookQty: G.shelfQty(r)
     }));
   }
   const showScHdr = () => { $("scHdr").textContent = "— " + scRows.length + " SKU" + (scRows.length === 1 ? "" : "s"); };
@@ -515,12 +496,11 @@
   }
 
   function scRowHtml(r, i) {
-    return '<tr data-rec="' + G.esc(r.recordId) + '"><td class="card-name">' + G.esc(r.name) + '<div class="toteSlot">' + toteLine(r.tote) + "</div></td><td>" + G.esc(String(r.setCode || "").toUpperCase()) + "</td>" +
+    return '<tr data-rec="' + G.esc(r.recordId) + '"><td class="card-name">' + G.esc(r.name) + "</td><td>" + G.esc(String(r.setCode || "").toUpperCase()) + "</td>" +
       '<td class="num">' + r.bookQty + '</td>' +
       '<td class="num"><input type="number" min="0" class="scCounted" data-i="' + i + '" value="' + G.esc(r.typed != null ? r.typed : r.bookQty) + '" style="width:70px"></td></tr>';
   }
   function renderScBody() {
-    renderToteCallout("scTote", scRows);
     $("scBody").innerHTML = scRows.length ? scRows.map(scRowHtml).join("") : UI.emptyRow(4, { icon: "orders", title: "Nothing sealed in this bin." });
   }
 
@@ -553,8 +533,8 @@
     const current = await caughtUp($("scApply"));
     $("scApply").disabled = false;
     if (!current || movedWhileOpen !== moves) return;
-    const shelfOf = (r, totes) => { const rec = G.state.sealed.find(x => x.id === r.recordId); return rec ? G.shelfQty(rec, totes) : 0; };
-    if (totesMoved(scRows, "scCounted", shelfOf, renderScBody)) return;
+    const shelfOf = r => { const rec = G.state.sealed.find(x => x.id === r.recordId); return rec ? G.shelfQty(rec) : 0; };
+    if (shelfMoved(scRows, "scCounted", shelfOf, renderScBody)) return;
     const counted = [...document.querySelectorAll(".scCounted")];
     const rows = counted.map(inp => ({ recordId: scRows[Number(inp.dataset.i)].recordId, countedQty: inp.value }));
     const changed = rows.filter((row, i) => Number(row.countedQty) !== scRows[i].bookQty).length;

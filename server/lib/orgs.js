@@ -101,14 +101,14 @@ function memberChangeProblem(actor, target, body) {
    - Erasing, a Replace import and restoring a revision replace the whole
      inventory: Managers and Owners only, like clearing the log (#76).
    - The Store defaults on Settings (receiving, condition, movers window,
-     cycle count, shipping costs #457) are shared by everyone in the Store, so only Managers and
+     cycle count, shipping costs #457, where picked cards go and the Stage step #397) are shared by everyone in the Store, so only Managers and
      Owners change them; a Staff save keeps what's there.
    - Simple mode and the chime are per person now: they live in each
      account's own prefs.json (POST /api/prefs/personal), so no save from
      anyone changes the copies left in a Store's document. Those copies are
      only read once, to seed each member's own value (core.js load()). */
 const STORE_DEFAULT_KEYS = ["autoPutaway", "lotAllocation", "defaultCondition",
-  "moversDays", "cycleCountSampleSize", "cycleCountErrorThreshold", "requireBinScan", "shipping"];
+  "moversDays", "cycleCountSampleSize", "cycleCountErrorThreshold", "requireBinScan", "pickHome", "stageOn", "shipping"];
 // nextStepsDismissed (#244): the Dashboard's "Next steps", hidden per person.
 // dashTiles (#298): the Dashboard's tile layout, per person.
 // whatsNewDone (#455): the "What's new" tutorials this person has finished.

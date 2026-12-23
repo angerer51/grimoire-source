@@ -39,8 +39,9 @@
   /* The shelf count first, then the rest of the book beside it, so the book
      adds up for whoever is standing at the bin. Only the shelf copies can move. */
   function stackRow(s, byBin) {
-    const lines = ['<div class="rf-row-sub"><b>' + copies(s.onShelf) + " on the shelf</b></div>"];
-    if (s.inTote) lines.push('<div class="rf-row-sub">' + esc(s.toteWords) + "</div>");
+    // Picked for a ticket (#397): in its container, none of them on a shelf to move.
+    const lines = [s.picked ? '<div class="rf-row-sub"><b>' + copies(s.book) + " " + esc(s.picked.charAt(0).toLowerCase() + s.picked.slice(1)) + "</b></div>"
+      : '<div class="rf-row-sub"><b>' + copies(s.onShelf) + " on the shelf</b></div>"];
     if (s.lent) lines.push('<div class="rf-row-sub">' + s.lent + " lent</div>");
     if (s.receiving) lines.push('<div class="rf-row-sub">On ' + esc(s.receiving) + ", not for picking until it closes</div>");
     return '<div class="rf-row stack"><div class="rf-row-main">' +
@@ -209,7 +210,7 @@
     }
     if (!s.onShelf) {
       return head("Move", { act: "leaveMove" }) + '<div class="rf-empty">' + icon("triangle-alert") +
-        "None of these can move now. They're in a tote or lent out.</div>";
+        (s.picked ? esc(s.picked) + ". They move with the order: stage, pack and ship it at the desk." : "None of these can move now. They're lent out.") + "</div>";
     }
     if (mv.step === "from") return renderCheck(s, s.locationId, s.bin, "Go to");
     if (mv.step === "qty") return renderQty(s);
@@ -362,7 +363,7 @@
       (s.onShelf > 1 ? '<button class="rf-btn quiet" data-act="qtyAll">All ' + s.onShelf + "</button>" : "") +
       (mv.msg ? '<div class="rf-msg bad" role="alert">' + esc(mv.msg) + "</div>" : "") +
       '<p class="rf-text">How many ' + esc(copyWord(s) || "copies") + " out of " + esc(s.bin) + "? " + copies(s.onShelf) + " on the shelf.</p>" +
-      (left ? '<div class="rf-msg warn">' + (s.inTote ? esc(s.toteWords) + ". " : "") + (s.lent ? s.lent + " lent. " : "") + "Those can't move.</div>" : "") +
+      (left ? '<div class="rf-msg warn">' + (s.picked ? esc(s.picked) + ". " : "") + (s.lent ? s.lent + " lent. " : "") + "Those can't move.</div>" : "") +
       '</div><div class="rf-actions"><button class="rf-btn gold" data-act="qtyNext">' + icon("arrow-right") + " Next: where to</button></div>";
   }
   RF.acts({

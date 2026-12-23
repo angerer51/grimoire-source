@@ -367,7 +367,9 @@ const normNum = n => String(n == null ? "" : n).trim().toLowerCase().replace(/^0
    are owned but aren't here to sell, pick or trade. */
 function availableQty(c) {
   // Held on a receipt still open on the floor (#388): none free until the desk closes it.
-  if (c && c.held) return 0;
+  // Picked for a ticket, in PICK, a tote or a staging lane, until it ships; or released
+  // by a cancel and waiting for put-away (#397): Mana Pool must not sell them twice.
+  if (c && (c.held || c.pickedFor || c.putAway)) return 0;
   const lent = c && Array.isArray(c.loans) ? c.loans.reduce((s, l) => s + (Number(l && l.qty) || 0), 0) : 0;
   return Math.max(0, (Number(c && c.quantity) || 0) - lent);
 }
@@ -382,8 +384,26 @@ function manapoolReservations(state) {
   const lists = (Array.isArray(state.pickLists) ? state.pickLists : [])
     // A counter ticket too (#432; a kiosk order, #433): entering it lowered its listings on Manapool.
     .filter(p => p && p.status === "open" && (p.source === "manapool" || p.source === "walkin" || p.source === "kiosk"));
+  /* Copies already picked into a container for a line (#397, core.js pickKey) aren't
+     free anyway (availableQty): only the rest of the line still has a claim on a bin. */
+  const lineKey = it => [it.set, normNum(it.collector), it.lang, it.finish || "nonfoil", it.condition || ""].join("|");
+  const pickedAt = (id, key) => id + "#" + key;
+  const picked = new Map();
+  for (const r of Array.isArray(state.cards) ? state.cards : []) {
+    if (!r || !r.pickedFor || !r.pickedKey) continue;
+    const k = pickedAt(r.pickedFor, r.pickedKey);
+    picked.set(k, (picked.get(k) || 0) + (Number(r.quantity) || 0));
+  }
   const lines = [];
-  for (const p of lists) for (const it of p.lines || []) if (it && it.kind !== "sealed") lines.push(it);
+  for (const p of lists) {
+    for (const it of p.lines || []) {
+      if (!it || it.kind === "sealed") continue;
+      const k = pickedAt(p.id, lineKey(it)), have = picked.get(k) || 0;
+      if (have) picked.set(k, Math.max(0, have - (Number(it.qty) || 0)));
+      const qty = Math.max(0, (Number(it.qty) || 0) - have);
+      if (qty) lines.push(have ? Object.assign({}, it, { qty }) : it);
+    }
+  }
   if (!lines.length) return reserved;
 
   const locs = new Map((Array.isArray(state.locations) ? state.locations : []).map(l => [l.id, l]));

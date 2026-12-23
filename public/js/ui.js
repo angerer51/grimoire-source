@@ -2867,8 +2867,11 @@ window.UI = (function () {
      picked or listed until the desk closes it. Same quiet tag as a loan. */
   function heldTag(r) {
     const no = G.heldOn(r);
+    const picked = G.pickedOn(r);
     return no ? '<span class="lent-tags"><span class="lent-tag" title="Booked in Warehouse Mode. Orders and listings skip it until the receipt is closed on Receiving.">' +
-      "Held on " + esc(no) + " until the desk closes it</span></span>" : "";
+      "Held on " + esc(no) + " until the desk closes it</span></span>"
+      // In a pick container or staging lane (#397): on stock, not for sale, until it ships.
+      : picked ? '<span class="lent-tags"><span class="lent-tag" title="On stock until it ships. Orders and listings skip it.">' + esc(picked) + "</span></span>" : "";
   }
   const loansKey = loans => (loans || []).map(l => l.id + ":" + l.qty + ":" + l.to + ":" + l.due).join(",");
   // A loan's give-back line and its Mark returned control (Manage and the Lent out list).
@@ -2945,9 +2948,18 @@ window.UI = (function () {
   }
 
   function openManage(id, afterChange) {
-    ensureManageModal();
     const r = G.state.cards.find(x => x.id === id);
     if (!r) return;
+    // Picked for a ticket (#397): it moves with the order, so there's nothing here to edit.
+    if (r.pickedFor) {
+      const p = G.pickLists().find(x => x.id === r.pickedFor);
+      confirmDialog(G.pickedOn(r) + ": " + (r.quantity > 1 ? r.quantity + " copies" : "this copy") + " in " + G.locName(r.locationId) +
+        ", on stock until it ships. " + (p ? "Stage, pack, ship or cancel it on its ticket." : "Its ticket isn't here any more."),
+        { title: r.name || "Picked for an order", okLabel: p ? "Open the ticket" : "Close", cancelLabel: "Close" })
+        .then(ok => { if (ok && p) location.href = "/lists.html?pick=" + encodeURIComponent(p.id); });
+      return;
+    }
+    ensureManageModal();
     let editId = id;
     const done = () => { if (afterChange) afterChange(); };
     // Matches ensureManageModal()'s own check - the Cost basis/Move/Add-to-list
@@ -3470,7 +3482,7 @@ window.UI = (function () {
       return [
         r.set, r.collector, r.lang, r.finish, r.condition, r.name, r.englishName,
         r.price, soldFp(r), r.edhrecRank, r.priceNote, r.lookupFail ? 1 : 0, r.quantity, pickAlloc.get(r.id) || 0, r.imageUrl,
-        r.costQty, r.costTotal, r.avgCost, r.locationId, loansKey(r.loans), r.held || "",
+        r.costQty, r.costTotal, r.avgCost, r.locationId, loansKey(r.loans), r.held || "", r.pickedFor || "", r.putAway ? 1 : 0,
         G.locName(r.locationId), G.locType(r.locationId),
         (G.locById(r.locationId) || {}).sortMethod ? "s" : ""
       ].join("");
@@ -4451,6 +4463,21 @@ window.UI = (function () {
             alt: "The install guide: Install Grimoire on Windows, with a Download for Windows button." },
           textMember: "Want to see it for yourself? Get the desktop app, in the menu, shows how to install it on your own computer.",
           action: { label: "Show me how", href: "/site/moving.html", ownerOnly: true } }
+      ] },
+    // #397: picked cards move off the bin at once and leave stock only when the order ships.
+    { id: "pick-home", released: "2026-12-23", audience: "full",
+      title: "Picked cards wait in PICK until the order ships",
+      summary: "Picking a card now moves it off its bin into PICK (or a numbered tote), and it leaves your stock when you mark the order shipped.",
+      steps: [
+        { img: "/img/whats-new-pick-home-1.webp", w: 750, h: 464,
+          alt: "Settings, Preferences, Warehouse Mode: Where picked cards go until they ship, set to Numbered totes and carts; a ticked Stage orders box; and boxes to make totes, a cart and staging lanes.",
+          text: "Picked cards now move off their bin straight away, into one PICK location. In Settings, Preferences tab, Warehouse Mode, you can use numbered totes and carts instead (the picker scans one to start), and turn on Stage: the picker drops each order in a staging lane before the desk packs it." },
+        { img: "/img/whats-new-pick-home-2.webp", w: 1108, h: 131,
+          alt: "A picked ticket on Order Fulfillment: Picked: 1 card in PICK, on stock until it ships, with Stage, Cancel order and Mark shipped buttons.",
+          text: "The cards stay on your stock, not for sale, until you press Mark shipped. Only then do they come off and the sale counts. Completing a ticket at the desk moves its cards to PICK too. Cancel an order after picking and its cards go on the Putaway list." },
+        { img: "/img/whats-new-pick-home-3.webp", w: 760, h: 155,
+          alt: "Dashboard to-dos: 1 order picked, waiting to ship, and 1 order picked over a week ago and not shipped yet.",
+          text: "The Dashboard tells you about an order picked over a week ago and still not shipped, and a Manapool order already shipped on Manapool, so you can mark it shipped here and its cards come off stock." }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */

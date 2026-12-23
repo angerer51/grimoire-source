@@ -1,13 +1,17 @@
 "use strict";
-/* The desk and a pull on the floor (#395). A desk page only hears of another
+/* The desk and a pull on the floor (#395, #397). A desk page only hears of another
    device's save when it loads or saves, so right before a count, a chase or a
    Complete it asks the server (G.catchUp). Here the "other device" is a save
-   landing on a stand-in server after the desk page has loaded. Also: an order
-   being picked isn't short on its own screen, and a line short because of
-   another ticket's tote says so (owner, 2026-11-01). */
+   landing on a stand-in server after the desk page has loaded: a Picked, which
+   since #397 moves the copies off the bin into PICK. Also: an order being picked
+   isn't short on its own screen, and a line short because another ticket picked
+   the copies says so (owner, 2026-11-01). */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { loadPage, settle } = require("../test-lib/page-shim");
+// Since #397 a pull is a move: the copies leave the bin for PICK. The server's own
+// carry-over turns a pull record into that move, so the docs here use it.
+const { carryOverPulls } = require("../server/lib/pickHomeCarryOver");
 
 const OWNER = { id: "boss", username: "boss", orgId: "o1", orgRole: "owner" };
 const card = (id, name, locationId, quantity) => ({ id, set: "tst", collector: id, name, lang: "en", finish: "nonfoil", condition: "NM", locationId, quantity,
@@ -15,16 +19,23 @@ const card = (id, name, locationId, quantity) => ({ id, set: "tst", collector: i
 const line = (collector, name, qty) => ({ kind: "card", set: "tst", collector, lang: "en", finish: "nonfoil", condition: "NM", name, qty });
 const ticket = (id, label, lines, extra) => Object.assign({ id, source: "manual", orderId: "o-" + id, orderLabel: label, status: "open", createdAt: "2026-10-31T08:00:00Z", lines }, extra);
 const pull = (recordId, qty, locationId) => ({ key: "k", recordId, locationId: locationId || "a", name: "x", qty, by: "sam" });
+// A ticket's line key, as core.js pickKey makes it.
+const keyOf = l => (l.kind === "sealed" ? "sealed|" + l.tcgplayerProductId : [l.set, l.collector, l.lang, l.finish, l.condition].join("|"));
+const pulled = (doc, id, recordId, qty) => {
+  const p = doc.pickLists.find(x => x.id === id);
+  const sealed = (doc.sealed || []).some(r => r.id === recordId);
+  const key = sealed ? "sealed|" + doc.sealed.find(r => r.id === recordId).tcgplayerProductId : keyOf(p.lines[0]);
+  p.rfPulls = [Object.assign(pull(recordId, qty), { key })];
+  carryOverPulls(doc);
+};
 
 function server(doc) {
   const s = { doc, stamp: "s1", rev: 1, down: false,
     // Another device's save: the page doesn't know until it asks.
     saveElsewhere(fn) { fn(s.doc); s.stamp = "s" + ++s.rev; },
+    // A Picked on the floor: the copies move off the bin into PICK (#397).
     pull(id, recordId, qty) {
-      s.saveElsewhere(d => {
-        const p = d.pickLists.find(x => x.id === id);
-        p.rfPulls = [Object.assign(pull(recordId, qty), s.keyOf ? { key: s.keyOf(p.lines[0]) } : {})];
-      });
+      s.saveElsewhere(d => pulled(d, id, recordId, qty));
     },
     routes(url, init, body) {
       if (url === "/api/collection/stamp") return s.down ? { __status: 503, error: "down" } : { stamp: s.stamp };
@@ -42,8 +53,13 @@ function server(doc) {
   };
   return s;
 }
-const DOC = (cards, pickLists) => ({ locations: [{ id: "a", name: "A-1", type: "Box", sellFrom: true }, { id: "b", name: "B-2", type: "Box", sellFrom: true }],
-  cards, sealed: [], pickLists, settings: { tutorialSeen: true } });
+const DOC = (cards, pickLists) => {
+  const doc = { locations: [{ id: "a", name: "A-1", type: "Box", sellFrom: true }, { id: "b", name: "B-2", type: "Box", sellFrom: true }],
+    cards, sealed: [], pickLists, settings: { tutorialSeen: true } };
+  // Tickets made with pulls already: picked into PICK, as the floor does it.
+  for (const p of pickLists) if (p.rfPulls) pulled(doc, p.id, p.rfPulls[0].recordId, p.rfPulls[0].qty);
+  return doc;
+};
 
 async function deskPage(s) {
   const pg = loadPage("lists.page.js", { routes: s.routes });
@@ -76,21 +92,20 @@ async function chase(pg, btn, answer) {
 /* ---------- Full Count and Sealed ---------- */
 /* The stand-in DOM never parses innerHTML, and the catch-up edits rows in place, so
    the two count tables get just enough of a real one: a row per <tr>, with its book
-   cell, tote line and box. Reading innerHTML gives back what's there now. */
+   cell and box. Reading innerHTML gives back what's there now. */
 function liveTable(pg, bodyId, cls) {
   const body = pg.$(bodyId);
   const doc = pg.sandbox.document;
-  const BOOK = /<td class="num">(\d+)<\/td>/, SLOT = /<div class="toteSlot">(.*?)<\/div><\/td>/, BOX = /data-i="(\d+)" value="([^"]*)"/;
+  const BOOK = /<td class="num">(\d+)<\/td>/, BOX = /data-i="(\d+)" value="([^"]*)"/;
   let rows = [], other = "";
   const parse = html => (html.match(/<tr data-rec=.*?<\/tr>/g) || []).map(src => {
     const [, i, value] = BOX.exec(src);
     const box = { dataset: { i }, value, blur() { if (doc.activeElement === box) doc.activeElement = null; } };
-    const book = { textContent: BOOK.exec(src)[1] }, slot = { innerHTML: SLOT.exec(src)[1] };
+    const book = { textContent: BOOK.exec(src)[1] };
     const tr = { dataset: { rec: /data-rec="([^"]*)"/.exec(src)[1] }, box,
-      querySelector: sel => ({ "td.num": book, ".toteSlot": slot, ["." + cls]: box })[sel] || null,
+      querySelector: sel => ({ "td.num": book, ["." + cls]: box })[sel] || null,
       remove() { rows = rows.filter(x => x !== tr); if (doc.activeElement === box) doc.activeElement = null; },
       html: () => src.replace(BOOK, () => '<td class="num">' + book.textContent + "</td>")
-        .replace(SLOT, () => '<div class="toteSlot">' + slot.innerHTML + "</div></td>")
         .replace(BOX, () => 'data-i="' + box.dataset.i + '" value="' + box.value + '"') };
     return tr;
   });
@@ -124,27 +139,27 @@ const typeCounts = (pg, cls, values) => {
 };
 const countDoc = () => DOC([card("e", "Echo", "a", 5), card("k", "Kilo", "a", 4)], [ticket("P1", "#801", [line("e", "Echo", 2)])]);
 
-test("Full Count: a pull saved after the page loaded stops Apply, keeps what was typed elsewhere, and the book ends as shelf + tote", async () => {
+test("Full Count: a pull saved after the page loaded stops Apply, keeps what was typed elsewhere, and the book ends as the shelf", async () => {
   const s = server(countDoc());
   const pg = await countPage(s);
-  assert.doesNotMatch(pg.$("fcBody").innerHTML, /in a tote/, "the page hasn't heard yet");
+  assert.equal(qtyOf(pg.G, "e"), 5, "the page hasn't heard yet");
   s.pull("P1", "e", 2);
   typeCounts(pg, "fcCounted", ["3", "2"]);
   await pg.$("fcApply").onclick();
   await settle(10);
   assert.equal(pg.ui.confirms.length, 0, "stopped before the question");
   assert.match(pg.ui.toasts.at(-1), /The stock of Echo changed while you were counting/);
-  assert.match(pg.$("fcBody").innerHTML, /2 in a tote, pulled by sam/);
+  assert.match(pg.$("fcBody").innerHTML, /<td class="num">3<\/td><td class="num"><input type="number" min="0" class="fcCounted" data-i="0"/, "Echo's book is 3 now: 2 went to PICK");
   assert.match(pg.$("fcBody").innerHTML, /data-i="0" value="3"/, "Echo starts over at what should be on the shelf");
   assert.match(pg.$("fcBody").innerHTML, /data-i="1" value="2"/, "Kilo keeps what was typed");
-  assert.equal(qtyOf(pg.G, "e"), 5);
+  assert.equal(qtyOf(pg.G, "e"), 3);
   assert.equal(qtyOf(pg.G, "k"), 4);
 
   // Counted again: the same 3 on the shelf, and it goes through.
   await pg.$("fcApply").onclick();
   await settle(10);
   assert.match(pg.ui.confirms.at(-1), /1 stack\(s\) adjusted/);
-  assert.equal(qtyOf(pg.G, "e"), 5, "shelf 3 + tote 2, not 3");
+  assert.equal(qtyOf(pg.G, "e"), 3, "the shelf, and the 2 picked are in PICK");
   assert.equal(qtyOf(pg.G, "k"), 2);
 });
 
@@ -179,11 +194,11 @@ test("Full Count: opening a bin catches up first, so a pull is on screen before 
   pg.$("fcBin").value = "a";
   pg.$("fcBin").onchange();
   await settle(20);
-  assert.match(pg.$("fcBody").innerHTML, /2 in a tote, pulled by sam/);
-  assert.match(pg.$("fcTote").innerHTML, /2 copies from this bin are in a tote/);
+  assert.match(pg.$("fcBody").innerHTML, /data-i="0" value="3"/, "Echo's book after the pick");
+  assert.equal(qtyOf(pg.G, "e"), 3);
 });
 
-test("Sealed: the same stop, and book = shelf + tote", async () => {
+test("Sealed: the same stop, and the book ends as the shelf", async () => {
   const doc = countDoc();
   doc.sealed = [{ id: "box", kind: "sealed", name: "Booster Box", setCode: "tst", tcgplayerProductId: "777", locationId: "a", quantity: 5, price: 120, avgCost: 90, costQty: 5, costTotal: 450, listedQty: 0 }];
   const s = server(doc);
@@ -197,16 +212,17 @@ test("Sealed: the same stop, and book = shelf + tote", async () => {
   await settle(10);
   assert.equal(pg.ui.confirms.length, 0);
   assert.match(pg.ui.toasts.at(-1), /The stock of Booster Box changed/);
-  assert.match(pg.$("scBody").innerHTML, /2 in a tote, pulled by sam/);
+  assert.match(pg.$("scBody").innerHTML, /data-i="0" value="3"/);
+  const boxQty = () => pg.G.state.sealed.find(r => r.id === "box").quantity;
   await pg.$("scApply").onclick();
   await settle(10);
-  assert.equal(pg.G.state.sealed[0].quantity, 5);
+  assert.equal(boxQty(), 3);
   s.down = true;
   typeCounts(pg, "scCounted", ["1"]);
   await pg.$("scApply").onclick();
   await settle(10);
   assert.match(pg.ui.toasts.at(-1), /Couldn't reach the server/);
-  assert.equal(pg.G.state.sealed[0].quantity, 5);
+  assert.equal(boxQty(), 3);
 });
 
 /* ---------- Typing before the catch-up that follows opening a bin has finished ---------- */
@@ -304,7 +320,7 @@ test("Full Count: nothing new for this bin, and the rows aren't redrawn at all",
   assert.equal(writes, 0, "the box being typed in is left alone");
 });
 
-test("Full Count: a typed row whose tote moved during the catch-up clears and says so; the others keep theirs", async () => {
+test("Full Count: a typed row whose book moved during the catch-up clears and says so; the others keep theirs", async () => {
   const s = server(countDoc());
   const release = holdLoads(s);
   const pg = await loadedCountPage(s);
@@ -317,11 +333,11 @@ test("Full Count: a typed row whose tote moved during the catch-up clears and sa
   await settle(20);
   assert.match(pg.ui.toasts.at(-1), /The stock of Echo changed while you were counting/);
   assert.match(pg.$("fcBody").innerHTML, /data-i="0" value="3"/, "Echo clears to what should be on the shelf");
-  assert.match(pg.$("fcBody").innerHTML, /2 in a tote, pulled by sam/);
+  assert.equal(qtyOf(pg.G, "e"), 3);
   assert.match(pg.$("fcBody").innerHTML, /data-i="1" value="1"/, "Kilo keeps what was typed");
 });
 
-test("Full Count: an untouched row whose tote moved redraws with no message", async () => {
+test("Full Count: an untouched row whose book moved redraws with no message", async () => {
   const s = server(countDoc());
   const release = holdLoads(s);
   const pg = await loadedCountPage(s);
@@ -337,7 +353,7 @@ test("Full Count: an untouched row whose tote moved redraws with no message", as
   assert.match(pg.$("fcBody").innerHTML, /data-i="1" value="1"/);
 });
 
-test("Full Count: Apply pressed during that same catch-up stops if a typed row's tote moved, and doesn't take the cleared row as counted", async () => {
+test("Full Count: Apply pressed during that same catch-up stops if a typed row's book moved, and doesn't take the cleared row as counted", async () => {
   const s = server(countDoc());
   const release = holdLoads(s);
   const pg = await loadedCountPage(s);
@@ -353,7 +369,7 @@ test("Full Count: Apply pressed during that same catch-up stops if a typed row's
   await settle(10);
   assert.equal(pg.ui.confirms.length, 0, "no question");
   assert.match(pg.ui.toasts.at(-1), /The stock of Echo changed/);
-  assert.equal(qtyOf(pg.G, "e"), 5);
+  assert.equal(qtyOf(pg.G, "e"), 3, "the pick, and nothing the count would have done");
   assert.equal(pg.G.locById("a").lastCycleCountAt || null, null, "not recorded as counted");
 });
 
@@ -391,7 +407,7 @@ test("Sealed: a number typed before the catch-up finishes survives its redraw, a
   assert.equal(pg.G.state.sealed.find(x => x.id === "Box").quantity, 2);
 });
 
-test("Sealed: a typed row whose tote moved clears and says so", async () => {
+test("Sealed: a typed row whose book moved clears and says so", async () => {
   const doc = countDoc();
   doc.sealed = [{ id: "box", kind: "sealed", name: "Booster Box", setCode: "tst", tcgplayerProductId: "777", locationId: "a", quantity: 5, price: 120, avgCost: 90, costQty: 5, costTotal: 450, listedQty: 0 }];
   const s = server(doc);
@@ -556,15 +572,17 @@ test("Chase says Checking while it waits", async () => {
 /* ---------- Chase ---------- */
 const chaseDoc = () => DOC([card("s", "Sol Ring", "a", 5)], [ticket("P1", "#801", [line("s", "Sol Ring", 2)]), ticket("P2", "#802", [line("s", "Sol Ring", 2)])]);
 
-test("Chase: a pull saved after the ticket opened is named in the question, the book keeps it, and nobody puts it back", async () => {
+test("Chase: a pull saved after the ticket opened is in the book the question goes by, and nobody puts it back", async () => {
   const s = server(chaseDoc());
   const pg = await deskPage(s);
   const btn = chaseButton(pg, "s", 2);
   openTicket(pg, "#802");
   s.pull("P1", "s", 2);
   const asked = await chase(pg, btn, "0");
-  assert.match(asked[0], /2 in a tote, pulled by sam\. Don't count those\./);
-  assert.equal(qtyOf(pg.G, "s"), 2, "the stack isn't removed");
+  assert.equal(asked.length, 1);
+  assert.equal(qtyOf(pg.G, "s"), null, "the 3 left in the bin weren't there: the stack goes");
+  const pick = pg.G.state.cards.filter(r => r.pickedFor === "P1");
+  assert.equal(pick.reduce((n, r) => n + r.quantity, 0), 2, "the 2 picked are in PICK, untouched");
   const walk = pg.G.rfPickWalk({ kind: "ticket", id: "P1" });
   assert.equal(walk.putBack.length, 0, "nothing to put back");
   assert.equal(walk.shorts.length, 0);
@@ -576,8 +594,9 @@ test("Chase: a pull landing while the question is up still counts", async () => 
   const btn = chaseButton(pg, "s", 2);
   openTicket(pg, "#802");
   const asked = await chase(pg, btn, () => { s.pull("P1", "s", 2); return "0"; });
-  assert.doesNotMatch(asked[0], /in a tote/);
-  assert.equal(qtyOf(pg.G, "s"), 2);
+  assert.equal(asked.length, 1);
+  assert.equal(qtyOf(pg.G, "s"), null, "the chase went by the bin after the pick");
+  assert.equal(pg.G.state.cards.filter(r => r.pickedFor === "P1").reduce((n, r) => n + r.quantity, 0), 2);
   assert.equal(pg.G.rfPickWalk({ kind: "ticket", id: "P1" }).putBack.length, 0);
 });
 
@@ -598,7 +617,7 @@ test("Chase: no answer from the server, and it isn't asked or applied, and says 
   assert.equal(qtyOf(pg.G, "s"), 5, "not applied");
 });
 
-test("Chase: the ticket holding the tote, once the desk hears of it, stays locked (decision 18)", async () => {
+test("Chase: the ticket with copies picked, once the desk hears of it, stays locked (decision 18)", async () => {
   const s = server(chaseDoc());
   const pg = await deskPage(s);
   const btn = chaseButton(pg, "s", 2);
@@ -606,7 +625,7 @@ test("Chase: the ticket holding the tote, once the desk hears of it, stays locke
   s.pull("P2", "s", 1);
   const asked = await chase(pg, btn, "0");
   assert.equal(asked.length, 0, "not even asked");
-  assert.equal(qtyOf(pg.G, "s"), 5);
+  assert.equal(qtyOf(pg.G, "s"), 4, "only the pick");
 });
 
 test("Chase: if the pull moved this ticket off the stack, it says so and asks nothing", async () => {
@@ -621,7 +640,8 @@ test("Chase: if the pull moved this ticket off the stack, it says so and asks no
   const asked = await chase(pg, btn, "0");
   assert.equal(asked.length, 0);
   assert.match(pg.ui.toasts.at(-1), /doesn't pull from there any more/);
-  assert.equal(qtyOf(pg.G, "s"), 2);
+  assert.equal(qtyOf(pg.G, "s"), null, "P1 picked both");
+  assert.equal(qtyOf(pg.G, "t"), 2, "and nothing was chased");
 });
 
 /* ---------- Complete ---------- */
@@ -638,13 +658,12 @@ test("Complete: a pull saved after the page loaded isn't taken, and the picker i
   const p2 = pg.G.pickLists().find(p => p.id === "P2");
   assert.equal(p2.status, "picked");
   assert.equal(p2.lines[0].pickedResult.shortfall, 1, "3 off the shelf, 1 short");
-  assert.equal(qtyOf(pg.G, "k"), 2, "the tote's 2 are still on the book");
+  assert.equal(qtyOf(pg.G, "k"), null, "the shelf is empty, and so is the book");
   const t = { kind: "ticket", id: "P1" };
   const walk = pg.G.rfPickWalk(t);
   assert.equal(walk.putBack.length, 0);
   assert.equal(walk.shorts.length, 0);
-  assert.equal(pg.G.rfFinishPicking(t).pulled, 2);
-  assert.equal(qtyOf(pg.G, "k"), null, "the shelf is empty, and so is the book");
+  assert.equal(pg.G.rfFinishPicking(t).pulled, 2, "P1's 2 are in PICK, its own");
 });
 
 test("Complete: no answer from the server, and it isn't completed, and says so", async () => {
@@ -668,7 +687,7 @@ test("Complete: a pull landing while the question is up, making more lines short
   await settle(20);
   assert.match(pg.ui.toasts.at(-1), /more lines are short now/);
   assert.equal(pg.G.pickLists().find(p => p.id === "P2").status, "open");
-  assert.equal(qtyOf(pg.G, "k"), 5);
+  assert.equal(qtyOf(pg.G, "k"), 3, "only the pick");
 });
 
 test("Nothing moved: no reload, however many times it asks", async () => {
@@ -687,12 +706,12 @@ test("Nothing moved: no reload, however many times it asks", async () => {
 });
 
 /* ---------- The short line says why ---------- */
-test("a ticket short because of another ticket's tote says so: on screen and printed", async () => {
+test("a ticket short because another ticket picked the copies says so: on screen and printed", async () => {
   const doc = DOC([card("z", "Zeta", "a", 2)], [ticket("P1", "#801", [line("z", "Zeta", 2)], { rfPulls: [pull("z", 2)] }), ticket("P2", "#802", [line("z", "Zeta", 2)])]);
   const pg = await deskPage(server(doc));
   openTicket(pg, "#802");
   const html = pg.$("pickBody").children.map(tr => tr.innerHTML).join("");
-  assert.match(html, /short 2 \(2 in a tote, pulled by sam\)/);
+  assert.match(html, /short 2 \(2 picked for #801\)/);
   assert.match(html, /none on the shelf/);
   assert.doesNotMatch(html, /none in inventory/);
   const printed = [];
@@ -700,7 +719,7 @@ test("a ticket short because of another ticket's tote says so: on screen and pri
   await pg.$("pickPrint").onclick();
   await settle(5);
   const row = printed[0][2][0];
-  assert.match(row.at(-1), /SHORT 2 \(2 in a tote, pulled by sam\)/);
+  assert.match(row.at(-1), /SHORT 2 \(2 picked for #801\)/);
   assert.match(row.at(-2), /none on the shelf/);
 });
 
@@ -737,7 +756,7 @@ async function orderPage(pickLists, cards) {
 }
 const orderTicket = extra => ticket("P1", "100-1", [line("z", "Zeta", 2)], Object.assign({ source: "manapool", orderId: "u-1" }, extra));
 
-test("an order being picked isn't short on its own screen: its own tote is still its own", async () => {
+test("an order being picked isn't short on its own screen: the copies it picked are its own", async () => {
   const pg = await orderPage([orderTicket({ rfPulls: [pull("z", 2)] })], [card("z", "Zeta", "a", 2)]);
   const html = pg.$("odBody").innerHTML;
   assert.match(html, /A-1: 2/);
@@ -745,25 +764,25 @@ test("an order being picked isn't short on its own screen: its own tote is still
   assert.doesNotMatch(html, /not in inventory|short 2/);
 });
 
-test("the same for an order in a batch, with its copies in a batch-mate's tote", async () => {
-  const mate = ticket("P9", "#900", [line("z", "Zeta", 1)], { batchId: "b1", rfPulls: [pull("z", 2)] });
-  const pg = await orderPage([orderTicket({ batchId: "b1" }), mate], [card("z", "Zeta", "a", 2)]);
+test("the same for an order in a batch", async () => {
+  const mate = ticket("P9", "#900", [line("z", "Zeta", 1)], { batchId: "b1" });
+  const pg = await orderPage([orderTicket({ batchId: "b1", rfPulls: [pull("z", 2)] }), mate], [card("z", "Zeta", "a", 3)]);
   assert.match(pg.$("odBody").innerHTML, /A-1: 2/);
 });
 
-test("an order short because of another ticket's tote says so on its screen", async () => {
+test("an order short because another ticket picked the copies says so on its screen", async () => {
   const other = ticket("P9", "#900", [line("z", "Zeta", 2)], { rfPulls: [pull("z", 2)] });
   const pg = await orderPage([orderTicket(), other], [card("z", "Zeta", "a", 2)]);
   const html = pg.$("odBody").innerHTML;
-  assert.match(html, /short 2 \(2 in a tote, pulled by sam\)/);
+  assert.match(html, /short 2 \(2 picked for #900\)/);
   assert.match(html, /none on the shelf/);
   assert.doesNotMatch(html, /not in inventory/);
 });
 
-test("an order with no ticket yet doesn't count on anyone's tote", async () => {
+test("an order with no ticket yet doesn't count on another ticket's picked copies", async () => {
   const other = ticket("P9", "#900", [line("z", "Zeta", 2)], { rfPulls: [pull("z", 2)] });
   const pg = await orderPage([other], [card("z", "Zeta", "a", 2)]);
-  assert.match(pg.$("odBody").innerHTML, /short 2 \(2 in a tote, pulled by sam\)/);
+  assert.match(pg.$("odBody").innerHTML, /short 2 \(2 picked for #900\)/);
 });
 
 /* ---------- Release from the desk (#448) ---------- */
@@ -803,4 +822,63 @@ test("desk Release catches up first: a batch finished on the floor is not releas
   await settle(20);
   assert.equal(pg.ui.confirms.length, asked, "no question for something already finished");
   assert.ok(lists().every(p => p.status === "picked" && p.rfReleased === undefined), "nothing released");
+});
+
+/* ---------- Mark shipped (#397 review) ---------- */
+/* Ship takes the picked copies off stock, wherever they are. A Stage on the floor
+   moves them to a lane after the desk page loaded: Mark shipped must hear of that
+   first, or it takes the old stack and the lane's copies stay on the book for good. */
+test("Mark shipped catches up first: a ticket staged on the floor ships from its lane", async () => {
+  const { freshCore } = require("../test-lib/core-shim");
+  const G = freshCore();
+  G.state.locations.push(G.newLocation({ id: "a", name: "A-1", type: "Box", sellFrom: true }),
+    G.newLocation({ id: "lane1", name: "LANE-01", type: "Staging lane", container: "stage" }));
+  G.addCopies({ set: "tst", num: "e", lang: "en", finish: "nonfoil", condition: "NM", locationId: "a", qty: 5,
+    info: { name: "Echo", collector: "e", setName: "Set", rarity: "common", tcgplayerId: "1", scryfallId: "s", price: 12.34, priceNote: "", note: "", meta: {} },
+    unitCost: 5, action: "receipt", receiptId: "T1", note: "" });
+  const p = G.newPickList({ source: "manual", orderId: "o-P1", orderLabel: "#801" });
+  G.pickLists().push(p);
+  G.addToPickList(p.id, { kind: "card", set: "tst", collector: "e", lang: "en", finish: "nonfoil", condition: "NM", name: "Echo", qty: 2, unitPrice: 9 });
+  assert.ok(G.completePickList(p.id), "picked at the desk: into PICK");
+  Object.assign(G.state.settings, { tutorialSeen: true, stageOn: true });
+  const s = server(JSON.parse(JSON.stringify(G.state)));
+  const pg = await deskPage(s);
+  // The picker stages it on the floor: the copies move from PICK to LANE-01.
+  s.saveElsewhere(d => {
+    const F = freshCore();
+    for (const k of Object.keys(d)) F.state[k] = d[k];
+    assert.ok(F.stagePickList(p.id, "lane1"), "staged elsewhere");
+    for (const k of Object.keys(d)) d[k] = F.state[k];
+  });
+  openTicket(pg, "#801");
+  await pg.$("pickShipGrimoire").onclick();
+  await settle(30);
+  const t = pg.G.pickLists().find(x => x.id === p.id);
+  assert.equal(t.status, "shipped");
+  assert.equal(t.stagedTo, "lane1", "the page heard of the Stage before shipping");
+  assert.equal(pg.G.state.cards.filter(c => c.pickedFor).length, 0, "nothing left picked for a shipped ticket");
+  assert.equal(pg.G.state.cards.filter(c => c.locationId === "lane1").length, 0, "the lane is free");
+  assert.equal(qtyOf(pg.G, pg.G.state.cards.find(c => c.locationId === "a").id), 3, "the bin keeps its 3");
+});
+
+test("Mark shipped: no answer from the server, nothing is shipped", async () => {
+  const { freshCore } = require("../test-lib/core-shim");
+  const G = freshCore();
+  G.state.locations.push(G.newLocation({ id: "a", name: "A-1", type: "Box", sellFrom: true }));
+  G.addCopies({ set: "tst", num: "e", lang: "en", finish: "nonfoil", condition: "NM", locationId: "a", qty: 5,
+    info: { name: "Echo", collector: "e", setName: "Set", rarity: "common", tcgplayerId: "1", scryfallId: "s", price: 12.34, priceNote: "", note: "", meta: {} },
+    unitCost: 5, action: "receipt", receiptId: "T1", note: "" });
+  const p = G.newPickList({ source: "manual", orderId: "o-P1", orderLabel: "#801" });
+  G.pickLists().push(p);
+  G.addToPickList(p.id, { kind: "card", set: "tst", collector: "e", lang: "en", finish: "nonfoil", condition: "NM", name: "Echo", qty: 2, unitPrice: 9 });
+  G.completePickList(p.id);
+  G.state.settings.tutorialSeen = true;
+  const s = server(JSON.parse(JSON.stringify(G.state)));
+  const pg = await deskPage(s);
+  s.down = true;
+  openTicket(pg, "#801");
+  await pg.$("pickShipGrimoire").onclick();
+  await settle(30);
+  assert.equal(pg.G.pickLists().find(x => x.id === p.id).status, "picked", "not shipped");
+  assert.equal(pg.G.state.cards.filter(c => c.pickedFor === p.id).reduce((n, c) => n + c.quantity, 0), 2, "still on stock, in PICK");
 });

@@ -47,6 +47,14 @@ window.G = (function () {
     // Warehouse Mode: must each stop be scanned (or keyed with a reason)? Off:
     // a tap confirms it, so the QR labels aren't required. See logBinCheck.
     requireBinScan: false,
+    // Where picked cards live until the order ships (#397, see pickHomeLoc):
+    // "pick" = one virtual location called PICK, nothing to scan; "containers"
+    // = numbered totes and carts with labels, scanned at the start of a pick.
+    pickHome: "pick",
+    // An optional Stage step between picking and packing (#397): staging an
+    // order moves its cards out of the pick container into a staging lane (or
+    // the virtual STAGE location), which frees the tote for the next pick.
+    stageOn: false,
     // What condition a newly-added card defaults to - Receive's "Add a card"
     // form, CSV/TCGplayer import fallbacks when a row doesn't say, and Cycle
     // Count's "found, not in the book" entry all read this instead of
@@ -229,6 +237,12 @@ window.G = (function () {
   const locById = id => state.locations.find(l => l.id === id);
   const locName = id => { const l = locById(id); return l ? l.name : "(unknown)"; };
   const locType = id => { const l = locById(id); return l ? l.type : ""; };
+  // A pick container, cart or staging lane (#397): never a putaway target or a pick source.
+  const isContainer = l => !!(l && l.container);
+  const isContainerId = id => isContainer(locById(id));
+  // The pick marks a moved stack keeps: only into another container (Stage).
+  const marksInto = (rec, destId) => (isContainerId(destId) ? pickMarksOf(rec) : {});
+  function dropPickMarks(r) { for (const f of PICK_MARKS) delete r[f]; }
   const pickPriorityOf = id => { const l = locById(id); return l ? (l.pickPriority || 0) : 0; };
   /* The same two per-location answers as a map, built once, for a caller
      that looks up thousands of stacks (listingPlan, the Manapool sync). A
@@ -244,7 +258,20 @@ window.G = (function () {
   }
   // A stack held on an open receipt (#388) never merges with free copies: it
   // joins them when the desk closes the receipt (closeReceiving).
-  const idKey = r => [r.set, r.collector, r.lang, r.finish, r.condition || "NM", r.locationId].join("|") + (r.held ? "|held:" + r.held : "");
+  const idKey = r => [r.set, r.collector, r.lang, r.finish, r.condition || "NM", r.locationId].join("|") + (r.held ? "|held:" + r.held : "") + pickMarkKey(r);
+  /* Copies picked for a ticket (#397) sit in a container as stacks of their own:
+     pickedFor (the ticket id) and pickedKey (its line) keep one ticket's copies
+     apart from another's in the shared PICK, so Ship takes exactly them. putAway
+     marks copies a cancel released, waiting in the container for put-away. None
+     of them is free to pick, list, trade or lend (availableQty). */
+  const PICK_MARKS = ["pickedFor", "pickedKey", "putAway"];
+  const pickMarkKey = r => (r && r.pickedFor ? "|for:" + r.pickedFor + "|" + (r.pickedKey || "") : "") + (r && r.putAway ? "|away" : "");
+  function pickMarksOf(r) {
+    if (!r) return {};
+    if (r.pickedFor) return { pickedFor: String(r.pickedFor), pickedKey: String(r.pickedKey || "") };
+    return r.putAway ? { putAway: true } : {};
+  }
+  const hasPickMark = r => !!(r && (r.pickedFor || r.putAway));
   const sortedLocations = () => state.locations.slice()
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
@@ -489,6 +516,15 @@ window.G = (function () {
       // A sorting tray. Never a putaway destination - it is where cards land
       // when they come in, and the whole point is to empty it afterwards.
       staging: !!s.staging,
+      // A home for picked cards until they ship (#397): "pick" (a tote, or the
+      // virtual PICK), "cart" (holds totes, never cards) or "stage" (a staging
+      // lane, or the virtual STAGE). "" for every ordinary place. A container is
+      // never a putaway target or a pick source (see isContainer).
+      container: ["pick", "cart", "stage"].includes(s.container) ? s.container : "",
+      // The auto-made PICK or STAGE, which nobody scans.
+      virtual: !!s.virtual,
+      // A tote that rides on a cart: the cart's id.
+      cartId: s.cartId ? String(s.cartId) : "",
       // Whether stock here is offered for sale (Manapool listings pull from
       // here, and an incoming order can be auto-matched against it). Off by
       // default - a fresh location is not sellable until someone says so.
@@ -1272,6 +1308,8 @@ window.G = (function () {
   // desk closes it: it can be put away and moved (shelfQty), nothing else.
   function availableQty(r) {
     if (r && r.held) return 0;
+    // Picked for a ticket, or released by a cancel and waiting for put-away (#397).
+    if (hasPickMark(r)) return 0;
     return Math.max(0, (Number(r && r.quantity) || 0) - lentQty(r));
   }
   /* A move just split `clone` off `rec` (rec.quantity is already lowered, and
@@ -1423,7 +1461,9 @@ window.G = (function () {
       priceNote: c.priceNote || "",
       ...(loans ? { loans } : null),
       // The open receipt these copies came in on (#388), until the desk closes it.
-      ...(c.held ? { held: String(c.held) } : null)
+      ...(c.held ? { held: String(c.held) } : null),
+      // Picked for a ticket, in a pick container or staging lane (#397).
+      ...pickMarksOf(c)
     };
   }
 
@@ -1466,7 +1506,8 @@ window.G = (function () {
       askPrice: src.askPrice == null ? null : Number(src.askPrice),
       createdAt: src.createdAt || new Date().toISOString(),
       // The open receipt this came in on (#388), as on a card stack.
-      ...(src.held ? { held: String(src.held) } : null)
+      ...(src.held ? { held: String(src.held) } : null),
+      ...pickMarksOf(src)
     };
   }
 
@@ -2650,7 +2691,7 @@ window.G = (function () {
      why (no oracle id, no condition/finish/language tiers, fungible quantity
      per SKU). Dedupe key mirrors idKey's own inclusion of locationId above -
      the same SKU sitting in two different locations is two rows, not one. */
-  const sealedKey = r => [r.tcgplayerProductId, r.locationId].join("|") + (r.held ? "|held:" + r.held : "");
+  const sealedKey = r => [r.tcgplayerProductId, r.locationId].join("|") + (r.held ? "|held:" + r.held : "") + pickMarkKey(r);
 
   /* Add sealed stock, optionally with a unit cost - same shape as addCopies()
      above. Folds into an existing row at the same location/SKU rather than
@@ -2689,7 +2730,7 @@ window.G = (function () {
     const from = locName(rec.locationId);
     // Merge into whatever's already at the destination for this SKU, same
     // "one row per SKU per location" rule addSealedCopies enforces on add.
-    const destKey = sealedKey({ tcgplayerProductId: rec.tcgplayerProductId, locationId: destLocationId, held: rec.held });
+    const destKey = sealedKey(Object.assign({ tcgplayerProductId: rec.tcgplayerProductId, locationId: destLocationId, held: rec.held }, marksInto(rec, destLocationId)));
     const dest = state.sealed.find(x => x.id !== id && sealedKey(x) === destKey);
     if (dest) {
       dest.quantity += rec.quantity;
@@ -2700,6 +2741,7 @@ window.G = (function () {
       dest.listedQty = Math.min(dest.quantity, (Number(dest.listedQty) || 0) + (Number(rec.listedQty) || 0));
       state.sealed = state.sealed.filter(x => x.id !== id);
     } else {
+      if (!isContainerId(destLocationId)) dropPickMarks(rec);
       rec.locationId = destLocationId;
     }
     logAudit({ action: "sealed-move", name: rec.name, qty: rec.quantity, from, to: locName(destLocationId), note: "Sealed product moved" });
@@ -2711,7 +2753,8 @@ window.G = (function () {
      row so the merge-into-an-existing-destination-SKU behavior stays in
      one place rather than being duplicated here. */
   function moveAllSealedFromLocation(fromId, toId) {
-    const moving = state.sealed.filter(r => r.locationId === fromId);
+    // Not a box picked for a ticket (#397): it moves only with its order.
+    const moving = state.sealed.filter(r => r.locationId === fromId && !r.pickedFor);
     const quantity = moving.reduce((s, r) => s + r.quantity, 0);
     for (const r of moving) moveSealedLocation(r.id, toId);
     return { moved: moving.length, quantity };
@@ -3495,7 +3538,7 @@ window.G = (function () {
     const out = [];
     for (const loc of state.locations) {
       if (o.excludeLocationId && loc.id === o.excludeLocationId) continue;
-      if (loc.staging) continue;             // never file INTO a sorting tray
+      if (loc.staging || loc.container) continue;   // never file INTO a sorting tray or a pick container (#397)
       const pa = loc.putaway || {};
       if (!pa.enabled) continue;
       const rules = idx.rulesOf(loc);
@@ -3598,7 +3641,8 @@ window.G = (function () {
   function binPlan(locationId, opts) {
     const o = opts || {};
     const rows = state.cards
-      .filter(r => r.locationId === locationId)
+      // Copies picked for a ticket (#397) leave their container only with it.
+      .filter(r => r.locationId === locationId && !r.pickedFor)
       .slice()
       .sort((a, b) => (b.price || 0) - (a.price || 0) || b.quantity - a.quantity ||
         String(a.name).localeCompare(String(b.name)));
@@ -3642,7 +3686,10 @@ window.G = (function () {
      longer has room for (splitLoans). The caller has checked the copies are
      free to move. Returns normalizeMerge's { merged }: 1 when the moved copies
      joined a matching stack already in the bin. */
-  function moveCopies(rec, destId, n, why) {
+  /* marks (optional, #397): the pick marks the moved copies carry instead of the
+     stack's own (pickInto, a cancel's put-away); without it they keep them only
+     into another container. */
+  function moveCopies(rec, destId, n, why, marks) {
     const oldQty = rec.quantity;
     const costEach = Number(rec.costQty) > 0 ? rec.avgCost : null;
     const costCopies = Math.min(n, Number(rec.costQty) || 0);
@@ -3655,6 +3702,9 @@ window.G = (function () {
       id: uid(), locationId: destId, quantity: n, listedQty: 0,
       costQty: 0, costTotal: 0, avgCost: null
     });
+    // Out of a container, copies are ordinary stock again (#397).
+    if (marks || !isContainerId(destId)) dropPickMarks(clone);
+    if (marks) Object.assign(clone, marks);
     if (costEach != null && costCopies > 0) applyCost(clone, costCopies, costEach);
     removeCost(rec, costCopies);
     state.cards.push(clone);
@@ -3664,6 +3714,14 @@ window.G = (function () {
     return normalizeMerge({ silent: true });
   }
 
+  /* A whole stack filed into another location (a bulk move, Locations' Move all,
+     Putaway, Consolidate): out of a container it's ordinary stock again, so a cancelled
+     order's put-away mark goes (#397 review: it stayed, and the copies were never for
+     sale again). The caller never files a stack picked for a live order. */
+  function fileStack(r, destId) {
+    r.locationId = destId;
+    if (!isContainerId(destId)) dropPickMarks(r);
+  }
   /* Commit a bin plan (or a filtered subset of its lines). Splitting a stack
      clones it and carries a proportional slice of the cost basis with the
      clone, so moving cards never invents or destroys cost. */
@@ -3671,7 +3729,8 @@ window.G = (function () {
     let moved = 0, split = 0;
     for (const line of lines) {
       const rec = state.cards.find(x => x.id === line.record.id);
-      if (!rec) continue;
+      // Copies picked for a ticket (#397) move only with it.
+      if (!rec || rec.pickedFor) continue;
       for (const p of line.picks) {
         if (p.locationId === rec.locationId) continue;
         const take = Math.min(p.take, rec.quantity);
@@ -3684,7 +3743,7 @@ window.G = (function () {
           from: locName(rec.locationId), to: p.name, note: why
         });
         if (take >= rec.quantity) {
-          rec.locationId = p.locationId;
+          fileStack(rec, p.locationId);
         } else {
           const costEach = Number(rec.costQty) > 0 ? rec.avgCost : null;
           const costCopies = Math.min(take, Number(rec.costQty) || 0);
@@ -3692,6 +3751,7 @@ window.G = (function () {
             id: uid(), locationId: p.locationId, quantity: take, listedQty: 0,
             costQty: 0, costTotal: 0, avgCost: null
           });
+          if (!isContainerId(p.locationId)) dropPickMarks(clone);
           if (costEach != null && costCopies > 0) applyCost(clone, costCopies, costEach);
           removeCost(rec, costCopies);
           rec.quantity -= take;
@@ -3795,7 +3855,7 @@ window.G = (function () {
     for (const r of rows) {
       if (!r.locationId) continue;
       const loc = locById(r.locationId);
-      if (!loc || loc.staging) continue;          // a sorting tray has no rules to keep
+      if (!loc || loc.staging || loc.container) continue;   // a sorting tray or container has no rules to keep
       const pa = loc.putaway || {};
       if (!pa.enabled) continue;                  // rules not switched on = nothing to enforce
       const conds = criteriaConditions(pa.rules).filter(c => c.on);
@@ -3856,7 +3916,7 @@ window.G = (function () {
   function whatBelongsHere(locationId, opts) {
     const o = opts || {};
     const loc = locById(locationId);
-    if (!loc || loc.staging) return { location: loc, rows: [] };
+    if (!loc || loc.staging || loc.container) return { location: loc, rows: [] };
     const pa = loc.putaway || {};
     if (!pa.enabled) return { location: loc, rows: [] };
     const rows = o.rows || state.cards;
@@ -3865,6 +3925,7 @@ window.G = (function () {
     const out = [];
     for (const r of rows) {
       if (r.locationId === locationId) continue;             // already here
+      if (r.pickedFor) continue;                             // moves only with its ticket (#397)
       if (!matchesCriteria(r, pa.rules)) continue;
       const nameHeld = perName == null ? 0 : index.nameCountAt(locationId, r);
       out.push({ record: r, from: r.locationId, nameHeld });
@@ -3887,7 +3948,8 @@ window.G = (function () {
     const rows = o.rows || state.cards;
     const groups = new Map();
     for (const r of rows) {
-      if (!r.locationId) continue;
+      // Copies picked for a ticket (#397) move only with it.
+      if (!r.locationId || r.pickedFor) continue;
       const key = oracleKey(r) || nameKey(r);
       if (!key) continue;
       let g = groups.get(key);
@@ -3920,7 +3982,7 @@ window.G = (function () {
   }
   function isConsolidateTarget(locId) {
     const l = locById(locId);
-    return !!l && !l.staging;
+    return !!l && !l.staging && !l.container;
   }
   /* Where Consolidate will actually gather a group: the person's per-row
      override if it still names a real, non-tray location, else the plan's
@@ -4013,8 +4075,7 @@ window.G = (function () {
   }
 
   function sampleBinStacks(locationId, n) {
-    const totes = totesByStack();
-    const rows = stacksInLocation(locationId).filter(r => shelfQty(r, totes) > 0);   // all lent out or in a tote: nothing to find
+    const rows = stacksInLocation(locationId).filter(r => shelfQty(r) > 0);   // all lent out: nothing to find
     const want = Math.max(1, parseInt(n, 10) || 1);
     return fisherYates(rows).slice(0, Math.min(want, rows.length));
   }
@@ -4028,13 +4089,10 @@ window.G = (function () {
     const finish = normalizeFinish(card.finish) || "nonfoil";
     const sameCard = r => String(r.set).toLowerCase() === set && String(r.collector) === collector &&
       (r.lang || "en") === lang && r.finish === finish;
-    // Copies in a tote have left the shelf: finding one here isn't one of those.
-    const totes = totesByStack();
-    const inTote = r => (totes.get(r.id) || { qty: 0 }).qty;
-    const here = state.cards.find(r => sameCard(r) && r.locationId === locationId && r.quantity - inTote(r) > 0);
+    const here = state.cards.find(r => sameCard(r) && r.locationId === locationId && r.quantity > 0);
     if (here) return { status: "match", locationId };
     const zeroHere = state.cards.find(r => sameCard(r) && r.locationId === locationId);
-    if (zeroHere) return { status: "zero", inTote: inTote(zeroHere) };
+    if (zeroHere) return { status: "zero" };
     const elsewhere = state.cards.find(r => sameCard(r) && r.quantity > 0);
     if (elsewhere) return { status: "elsewhere", locationId: elsewhere.locationId };
     return { status: "missing" };
@@ -4063,15 +4121,14 @@ window.G = (function () {
       }
     }
     let adjusted = 0, added = 0;
-    const totes = totesByStack();
     for (const row of rows) {
       const counted = Math.max(0, parseInt(row.countedQty, 10) || 0);
       if (row.recordId) {
         const rec = state.cards.find(x => x.id === row.recordId);
         if (!rec) continue;
         const oldQty = rec.quantity;
-        // The count is what's on the shelf; lent copies (#336) and copies in a tote are owned but not there.
-        const newQty = bookFromShelf(rec, counted, totes);
+        // The count is what's on the shelf; lent copies (#336) are owned but not there.
+        const newQty = bookFromShelf(rec, counted);
         if (newQty === oldQty) continue;
         if (newQty < oldQty) removeCost(rec, oldQty - newQty);
         rec.quantity = newQty;
@@ -4145,14 +4202,13 @@ window.G = (function () {
      carries full product info. */
   function applySealedCycleCountAdjustments(locationId, rows) {
     let adjusted = 0, added = 0;
-    const totes = totesByStack();
     for (const row of rows) {
       const counted = Math.max(0, parseInt(row.countedQty, 10) || 0);
       if (row.recordId) {
         const rec = state.sealed.find(x => x.id === row.recordId);
         if (!rec) continue;
         const oldQty = rec.quantity;
-        const newQty = bookFromShelf(rec, counted, totes);   // the shelf, plus what's in a tote
+        const newQty = bookFromShelf(rec, counted);
         if (newQty === oldQty) continue;
         if (newQty < oldQty) removeCost(rec, oldQty - newQty);
         rec.quantity = newQty;
@@ -7495,44 +7551,35 @@ window.G = (function () {
   // offered for sale - a deck-list pull or a manual pick has no such
   // restriction, so this only applies when the caller asks for it.
   function pickableStacks(item, opts, lookup) {
-    const stacks = lookup ? lookup(item) : stacksMatching(item);
+    // A container (PICK, a tote, a staging lane) is never a pick source (#397).
+    const stacks = (lookup ? lookup(item) : stacksMatching(item)).filter(r => !isContainerId(r.locationId));
     if (!(opts && opts.sellFromOnly)) return stacks;
     return stacks.filter(r => { const l = locById(r.locationId); return !!(l && l.sellFrom); });
   }
-  /* Copies in a tote have left the shelf, so they aren't there for anyone else
-     to pick (#395). `holders` are the lists whose own tote this allocation is
-     for, left in: a ticket's own pulls still come from its own line. At equal
-     priority the order stays by the book (`book`), so a tote landing on a bin
-     doesn't send a ticket already working there to another bin while the shelf
-     still has enough. */
-  function allocatePick(item, opts, holders) {
-    const totes = totesByStack(holders);
-    const stacks = pickableStacks(item, opts).map(r => (totes.has(r.id)
-      ? { id: r.id, locationId: r.locationId, quantity: shelfQty(r, totes), book: r.quantity } : r));
-    return allocateFrom(stacks, item.qty, (a, b) =>
-      (pickPriorityOf(b.locationId) - pickPriorityOf(a.locationId)) || (bookOrder(b) - bookOrder(a)));
+  /* Copies picked for a ticket sit in its container, a stack of their own that's
+     never free (#397), so they're never there for anyone else to pick. */
+  function allocatePick(item, opts) {
+    return allocateFrom(pickableStacks(item, opts), item.qty, (a, b) =>
+      (pickPriorityOf(b.locationId) - pickPriorityOf(a.locationId)) || (b.quantity - a.quantity));
   }
-  const bookOrder = s => (s.book != null ? s.book : s.quantity);
-  // The lists whose own tote a ticket's allocation leaves in: it, or its whole batch.
-  function pickHolders(p) {
-    return p ? (p.batchId ? pickBatchLists(p.batchId) : [p]) : [];
-  }
-  /* A short line whose copies are in another ticket's tote says so (owner,
-     2026-11-01), so nobody chases or recounts a bin for nothing: "2 in a tote,
-     pulled by sam", or "" when no tote holds any. Copies booked today on a
-     receipt still open on the floor (#388) say so too (owner, 2026-11-02):
-     "3 held on LOT-2026-0007 until the desk closes it". */
+  /* A short line whose copies were picked for another ticket says so (owner,
+     2026-11-01), so nobody chases or recounts a bin for nothing: "2 picked for
+     #1234", or "" when none was. Copies booked today on a receipt still open on
+     the floor (#388) say so too (owner, 2026-11-02): "3 held on LOT-2026-0007
+     until the desk closes it". */
   function pickShortTote(p, item, opts) {
-    const totes = totesByStack(pickHolders(p));
-    const found = { qty: 0, by: [] }, held = new Map();
+    const held = new Map(), picked = new Map();
     for (const r of pickableStacks(item, opts === undefined ? pickListAllocOpts(p) : opts)) {
       if (r.held) { const no = heldOn(r); held.set(no, (held.get(no) || 0) + r.quantity); }
-      const t = totes.get(r.id);
-      if (!t) continue;
-      found.qty += t.qty;
-      for (const n of t.by) if (!found.by.includes(n)) found.by.push(n);
     }
-    const words = found.qty ? [toteHeld(found)] : [];
+    // Picked copies sit in a container, which no sell-from rule lists: look at every stack.
+    for (const r of stacksMatching(item)) {
+      if (!r.pickedFor || (p && r.pickedFor === p.id)) continue;
+      const q = pickLists().find(x => x.id === r.pickedFor);
+      const tag = q ? pickListTag(q) : r.pickedFor;
+      picked.set(tag, (picked.get(tag) || 0) + r.quantity);
+    }
+    const words = [...picked].map(([tag, n]) => n + " picked for " + tag);
     for (const [no, n] of held) words.push(n + " held on " + no + " until the desk closes it");
     return words.join("; ");
   }
@@ -7549,7 +7596,15 @@ window.G = (function () {
     return p && (p.source === "manapool" || isCounterSale(p)) ? { sellFromOnly: true } : undefined;
   }
   function allocatePickLine(p, item) {
-    return allocatePick(item, pickListAllocOpts(p), pickHolders(p));
+    // Copies already picked into the ticket's container (#397) are its pulls: the
+    // walk's plan keeps them, and only the rest comes off the shelf.
+    if (p && p.status === "open" && rfPullsOf(p).length) {
+      const plan = rfPlanFor([p]);
+      pickSheetFor([p], plan);
+      const hit = plan.byLine.get(item);
+      if (hit) return hit;
+    }
+    return allocatePick(item, pickListAllocOpts(p));
   }
 
   /* How many of EACH stack are earmarked to fulfill the current pick list,
@@ -7576,10 +7631,23 @@ window.G = (function () {
   function pickAllocations(lineFilter, listFilter, extraLists) {
     const remaining = new Map([...state.cards, ...state.sealed].map(r => [r.id, availableQty(r)]));
     const byId = new Map();
+    // Copies already picked into a container for a line (#397) aren't free anyway:
+    // only the rest of that line still has a claim on a bin.
+    const picked = new Map();
+    for (const r of [...state.cards, ...state.sealed]) {
+      if (r.pickedFor && r.pickedKey) { const k = r.pickedFor + "#" + r.pickedKey; picked.set(k, (picked.get(k) || 0) + r.quantity); }
+    }
+    const rest = (p, item) => {
+      if (!picked.size) return item;
+      const k = p.id + "#" + pickKey(item), have = picked.get(k) || 0;
+      if (!have) return item;
+      picked.set(k, Math.max(0, have - (Number(item.qty) || 0)));
+      return Object.assign({}, item, { qty: Math.max(0, (Number(item.qty) || 0) - have) });
+    };
     const openLines = pickLists().filter(p => p.status === "open" && (!listFilter || listFilter(p)))
       .concat(extraLists || [])
-      .flatMap(p => p.lines.map(item => ({ item, opts: pickListAllocOpts(p) })))
-      .filter(x => !lineFilter || lineFilter(x.item));
+      .flatMap(p => p.lines.map(item => ({ item: rest(p, item), opts: pickListAllocOpts(p) })))
+      .filter(x => x.item.qty > 0 && (!lineFilter || lineFilter(x.item)));
     if (!openLines.length) return byId;
     const lookup = stackLookup(openLines.map(x => x.item));
     for (const { item, opts } of openLines) {
@@ -7631,16 +7699,12 @@ window.G = (function () {
      lookup (optional): a stackLookup() for the whole run. totes (optional): what
      was already taken off `remaining` for totes, so the order at equal priority
      matches allocatePick's. */
-  function allocateRemaining(item, opts, remaining, lookup, totes) {
+  function allocateRemaining(item, opts, remaining, lookup) {
     const snap = pickableStacks(item, opts, lookup)
-      .map(r => {
-        const quantity = remaining.get(r.id) || 0;
-        const t = totes && totes.get(r.id);
-        return t ? { id: r.id, locationId: r.locationId, quantity, book: quantity + t.qty } : { id: r.id, locationId: r.locationId, quantity };
-      })
+      .map(r => ({ id: r.id, locationId: r.locationId, quantity: remaining.get(r.id) || 0 }))
       .filter(s => s.quantity > 0);
     const out = allocateFrom(snap, item.qty, (a, b) =>
-      (pickPriorityOf(b.locationId) - pickPriorityOf(a.locationId)) || (bookOrder(b) - bookOrder(a)));
+      (pickPriorityOf(b.locationId) - pickPriorityOf(a.locationId)) || (b.quantity - a.quantity));
     for (const p of out.pulls) remaining.set(p.recordId, (remaining.get(p.recordId) || 0) - p.take);
     return out;
   }
@@ -8346,7 +8410,9 @@ window.G = (function () {
      emptied also carries its whole earlier self (gone), as it is deleted. */
   const TAKE_FIELDS = ["quantity", "listedQty", "costQty", "costTotal", "avgCost"];
   function completionTakes() {
-    const seen = new Map();
+    const seen = new Map(), added = new Map();
+    // A stack the completion made (#397: copies into PICK): undoing it removes it.
+    const add = (r, kind) => { if (!seen.has(r)) added.set(r, kind); };
     const touch = (r, isSealed) => {
       if (seen.has(r)) return;
       const before = {};
@@ -8356,6 +8422,7 @@ window.G = (function () {
     const takes = () => {
       const out = [];
       for (const [r, t] of seen) {
+        if (added.has(r)) continue;   // removed whole on an undo
         const before = {}, after = {};
         for (const f of TAKE_FIELDS) {
           if (t.before[f] === r[f]) continue;
@@ -8366,9 +8433,10 @@ window.G = (function () {
         if (!(r.quantity > 0)) take.gone = Object.assign({}, r, t.before);
         out.push(take);
       }
+      for (const [r, kind] of added) if (r.quantity > 0) out.push({ kind, id: r.id, added: true, before: {}, after: {} });
       return out;
     };
-    return { touch, takes };
+    return { touch, add, takes };
   }
 
   /* takesFor(line) (optional, Warehouse Mode): { pulls, shortfall } saying what
@@ -8382,6 +8450,9 @@ window.G = (function () {
     // discarded instead. Warehouse Mode's Finish (takesFor) completes one with copies already
     // in hand, so they come off as picked and Cancel and put back sends them to a sorting tray.
     if (!takesFor && pickOrderCancelled(p)) return { shipped: 0, shortLines: 0, cancelled: pickOrderCancelled(p) };
+    // An order that ships keeps its copies on stock, in PICK, until Ship (#397).
+    // A counter sale is handed over on the spot: it comes off here, as it always did.
+    if (!isCounterSale(p)) return pickIntoHome(p, takesFor);
     let shipped = 0, shortLines = 0, revenue = 0, cogs = 0;
     const took = completionTakes();
     const auditFrom = pendingAudit.length; // the lines logged below go with the mark (#216)
@@ -8493,13 +8564,116 @@ window.G = (function () {
     return { shipped, shortLines, revenue, cogs, fees: p.fees, earnings: p.earnings };
   }
 
+  /* Finish for an order that ships (#397, owner 2026-12-23: "cards are off the books
+     at ship"): every ticket but a counter sale. The copies go off their bins into PICK
+     (the desk) or are already in the picker's container (Warehouse Mode, takesFor),
+     and stay on stock there, not free to sell, until Ship (shipPickedStock) takes
+     them off. The sale counts at Ship too (saleDate). p.shipTakes marks a ticket
+     picked this way: one picked before #397 already took its stock at Finish. */
+  function pickIntoHome(p, takesFor) {
+    let picked = 0, shortLines = 0;
+    const took = completionTakes();
+    const auditFrom = pendingAudit.length;
+    const home = takesFor ? null : virtualHome("pick");
+    for (const it of p.lines) {
+      const a = (takesFor && takesFor(it)) || allocatePickLine(p, it);
+      if (a.shortfall > 0) shortLines++;
+      const isSealed = it.kind === "sealed";
+      it.pickedResult = { pulls: a.pulls.map(pu => ({ locationId: pu.locationId, qty: pu.take })),
+        shortfall: a.shortfall, value: 0, cogs: 0 };
+      for (const pull of a.pulls) {
+        picked += pull.take;
+        if (takesFor) continue;   // already in the picker's container
+        const r = (isSealed ? state.sealed : state.cards).find(x => x.id === pull.recordId);
+        if (!r) continue;
+        took.touch(r, isSealed);
+        lowerOnPick(p, r, pull.take, isSealed, took.touch);
+        pickInto(r, home.id, pull.take, p, pickKey(it), "Picked for " + p.id, isSealed, took);
+      }
+    }
+    p.status = "picked";
+    p.pickedAt = new Date().toISOString();
+    p.shipTakes = true;
+    // Picked at the desk into PICK: a tote scanned for it on the floor is free again.
+    if (!takesFor) delete p.rfTote;
+    // Rides on the next save only, as completePickList's does (#214): a second device
+    // finishing the same ticket has its moves undone by the server.
+    p.completion = { historyId: null, takes: took.takes(), audit: pendingAudit.splice(auditFrom) };
+    return { shipped: picked, shortLines, revenue: 0, cogs: 0 };
+  }
+
+  /* Ship takes a picked ticket's copies off stock (#397), from wherever they sit now
+     (PICK, a tote, a staging lane), and books the sale: revenue, the cost of the
+     copies that leave, the ship event, fees and packing cost, exactly what Finish
+     used to. Each line takes at most what it pulled. Marked like a completion, so
+     two devices shipping the same ticket take it once (#214, merge.js). */
+  function shipPickedStock(p) {
+    let shipped = 0, revenue = 0, cogs = 0;
+    const took = completionTakes();
+    const auditFrom = pendingAudit.length;
+    const stacks = pulledStacks(p);
+    const lines = [];
+    for (const it of p.lines) {
+      const isSealed = it.kind === "sealed", key = pickKey(it);
+      const res = it.pickedResult || (it.pickedResult = { pulls: [], shortfall: Number(it.qty) || 0, value: 0, cogs: 0 });
+      res.value = 0; res.cogs = 0;
+      let left = res.pulls.reduce((n, x) => n + (Number(x.qty) || 0), 0);
+      for (const s of stacks) {
+        if (left <= 0) break;
+        const r = s.r;
+        if (s.sealed !== isSealed || r.pickedKey !== key || !(r.quantity > 0)) continue;
+        const take = Math.min(left, r.quantity);
+        left -= take;
+        res.value = round2(res.value + take * (r.price == null ? 0 : r.price));
+        const lineRevenue = it.unitPrice != null ? round2(it.unitPrice * take) : null;
+        const lineCogs = Number(r.costQty) > 0 ? round2(r.avgCost * Math.min(take, r.costQty)) : null;
+        if (lineRevenue != null) revenue = round2(revenue + lineRevenue);
+        if (lineCogs != null) { cogs = round2(cogs + lineCogs); res.cogs = round2(res.cogs + lineCogs); }
+        lines.push({ name: it.name, set: it.set, collector: it.collector, finish: it.finish,
+          qty: take, from: locName(r.locationId), unitPrice: it.unitPrice != null ? it.unitPrice : null });
+        logAudit(isSealed
+          ? { action: "sealed-edit", name: r.name, qty: -take, oldQty: r.quantity, newQty: r.quantity - take, from: locName(r.locationId),
+            cost: lineCogs == null ? null : -lineCogs, note: "Shipped " + p.id }
+          : { action: "pick", ...auditCard(r), qty: -take, oldQty: r.quantity, newQty: r.quantity - take, from: locName(r.locationId),
+            cost: lineCogs == null ? null : -lineCogs, note: "Shipped " + p.id });
+        took.touch(r, isSealed);
+        removeCost(r, take);
+        r.quantity -= take;
+        shipped += take;
+      }
+    }
+    const takes = took.takes();
+    state.cards = state.cards.filter(r => r.quantity > 0);
+    state.sealed = state.sealed.filter(r => r.quantity > 0);
+    const shippingRevenue = p.orderPayment ? p.orderPayment.shipping : null;
+    if (shippingRevenue != null) revenue = round2(revenue + shippingRevenue);
+    const historyId = uid();
+    const short = p.lines.filter(l => l.pickedResult && Number(l.pickedResult.shortfall) > 0).length;
+    addHistory({ id: historyId, ts: new Date().toISOString(), type: "pick", title: "Completed " + p.id,
+      lines, totalCards: shipped, short, revenue, cogs });
+    // Finished and shipped before a save went: one mark for both. A stack the Finish
+    // made and the Ship emptied is simply never there.
+    const prev = p.completion && Array.isArray(p.completion.takes) ? p.completion : null;
+    const made = new Set(prev ? prev.takes.filter(t => t && t.added).map(t => t.kind + "|" + t.id) : []);
+    p.completion = { historyId, takes: (prev ? prev.takes : []).concat(takes.filter(t => !made.has(t.kind + "|" + t.id))),
+      audit: (prev && Array.isArray(prev.audit) ? prev.audit : []).concat(pendingAudit.splice(auditFrom)), ship: true };
+    p.revenue = revenue; p.cogs = cogs;
+    p.shippingRevenue = shippingRevenue;
+    p.fees = p.orderPayment ? p.orderPayment.fee : null;
+    p.earnings = p.orderPayment ? p.orderPayment.net : null;
+    if (isManapoolOrderTicket(p)) p.shipCost = shipCostOfSale(p);
+    return { shipped, revenue, cogs };
+  }
+
   /* The final step - no inventory effect, just records that this pick list
      is done on Grimoire's side. A Manapool order's ticket then tells
      Manapool too (pushShippedToManapool below, #454). */
   function markPickListShipped(pickListId) {
     const p = pickLists().find(x => x.id === pickListId);
     // An order Manapool replaced or cancelled never ships (#489).
-    if (!p || pickOrderCancelled(p)) return null;
+    if (!p || pickOrderCancelled(p) || p.status === "shipped") return null;
+    // Picked since #397: its copies leave stock now, and the sale counts now.
+    if (p.shipTakes && p.status === "picked") shipPickedStock(p);
     p.status = "shipped";
     p.shippedAt = new Date().toISOString();
     logAudit({ action: "ship", note: "Marked " + p.id + " shipped in Grimoire" });
@@ -8541,7 +8715,21 @@ window.G = (function () {
     // Never drops one: an order Manapool replaced or refunded doesn't come back.
     for (const [id, s] of cancelledOrders) if (!next.has(id)) next.set(id, s);
     cancelledOrders = next;
-    return [...cancelledOrders].map(e => e.join("=")).sort().join(",") !== before;
+    // Orders Manapool has as shipped (#397): a picked ticket for one is flagged to confirm.
+    const shippedBefore = [...shippedElsewhere].sort().join(",");
+    shippedElsewhere = new Set(((d && d.shipped) || []).map(String));
+    return [...cancelledOrders].map(e => e.join("=")).sort().join(",") !== before || [...shippedElsewhere].sort().join(",") !== shippedBefore;
+  }
+  /* Shipped on Manapool, not in Grimoire (#397, owner 2026-12-23: flag it, don't
+     auto-ship). A picked ticket whose order Manapool already has as shipped: its
+     cards are still on stock in PICK until someone confirms with Mark shipped here. */
+  let shippedElsewhere = new Set();
+  const shippedOnManapool = () => pickLists().filter(p => isManapoolOrderTicket(p) && p.status === "picked" && shippedElsewhere.has(String(p.orderId)));
+  // Picked and still not shipped a week later (#397): the Dashboard asks about them.
+  const PICKED_STALE_DAYS = 7;
+  function pickedNotShipped(now) {
+    const cut = (now == null ? Date.now() : now) - PICKED_STALE_DAYS * 86400000;
+    return pickLists().filter(p => awaitsShip(p) && p.pickedAt && Date.parse(p.pickedAt) < cut);
   }
   /* "replaced", "cancelled" or "refunded" for an unshipped Manapool ticket whose
      order Manapool says is gone; "" for anything else. */
@@ -8743,7 +8931,7 @@ window.G = (function () {
 
   /* What puts one pull back (#431): the stack as it was, without its counts,
      and the cost of the copies taken, as completePickList reckons it. */
-  const PUT_BACK_DROP = new Set(["id", "quantity", "listedQty", "loans", "costQty", "costTotal", "avgCost", "held"]);
+  const PUT_BACK_DROP = new Set(["id", "quantity", "listedQty", "loans", "costQty", "costTotal", "avgCost", "held", "pickedFor", "pickedKey", "putAway"]);
   function putBackSnapshot(r, take) {
     const stack = {};
     for (const k of Object.keys(r)) if (!PUT_BACK_DROP.has(k)) stack[k] = r[k];
@@ -8886,6 +9074,8 @@ window.G = (function () {
      handedOverAt, since until then it can be cancelled. null: not yet. */
   function saleDate(p) {
     if (!p || p.status === "open") return null;
+    // Picked since #397: a sale once shipped, when its cards left stock (owner, 2026-12-23).
+    if (p.shipTakes) return p.status === "shipped" ? p.shippedAt || null : null;
     if (isCounterSale(p)) return p.status === "shipped" ? p.handedOverAt || p.pickedAt || null : null;
     return p.pickedAt || null;
   }
@@ -9007,10 +9197,33 @@ window.G = (function () {
   function cancelPickedOrder(pickListId, opts) {
     const o = opts || {};
     const p = pickLists().find(x => x.id === pickListId);
-    if (!isManapoolOrderTicket(p)) return { ok: false, error: "Only a Manapool order's ticket is cancelled this way." };
+    // Since #397 any shipped order's ticket picked into its container can be cancelled:
+    // nothing left stock, so its cards only need releasing.
+    const releases = !!p && p.shipTakes && !isCounterSale(p);
+    if (!isManapoolOrderTicket(p) && !releases) return { ok: false, error: "Only a Manapool order's ticket is cancelled this way." };
     if (p.status === "shipped") return { ok: false, error: p.id + " is already shipped, so it can't be cancelled. Book what comes back on Returns." };
     if (p.status !== "picked") return { ok: false, error: p.id + " isn't picked yet: discard the ticket instead, which frees its copies." };
     if (pickListInHand(p)) return { ok: false, error: "Its batch has cards pulled in Warehouse Mode. Finish or reverse them there first." };
+    // Picked since #397: the copies never left stock. They stay where they are (PICK,
+    // the tote or the staging lane), released from the ticket, and each goes on the
+    // put-away list (owner, 2026-12-23). No sale was booked, so none comes off.
+    if (p.shipTakes) {
+      let released = 0;
+      const where = new Set();
+      for (const s of pulledStacks(p)) {
+        released += s.r.quantity;
+        where.add(locName(s.r.locationId));
+        dropPickMarks(s.r);
+        s.r.putAway = true;
+      }
+      normalizeMerge({ silent: true });
+      const list = pickLists();
+      list.splice(list.indexOf(p), 1);
+      const status = pickOrderCancelled(p);
+      logAudit({ action: "edit", note: "Cancelled " + p.id + " (order " + pickListTag(p) + (status ? ", " + status + " on Manapool" : "") + ")" +
+        (released ? ", " + released + " " + copyWord(released) + " left in " + [...where].join(", ") + " to put away" : "") });
+      return { ok: true, putBack: released, released: true, where: [...where], pickList: p };
+    }
     let tray;
     if (o.trayId) {
       tray = locById(o.trayId);
@@ -9327,8 +9540,12 @@ window.G = (function () {
   function pickLineKeys(p) {
     const out = new Map();
     const add = (lineKey, k) => { if (!out.has(lineKey)) out.set(lineKey, new Set()); out.get(lineKey).add(k); };
-    if (p && p.batchId && pickBatchLists(p.batchId).some(x => x.id === p.id)) {
-      for (const r of pickBatchSheet(p.batchId).rows) {
+    const onFloor = p && p.status === "open" && rfPullsOf(p).length;
+    if (p && ((p.batchId && pickBatchLists(p.batchId).some(x => x.id === p.id)) || onFloor)) {
+      // A ticket with copies already picked into its container (#397) goes by the
+      // walk's sheet, which keeps those copies where they are.
+      const sheet = p.batchId && pickBatchLists(p.batchId).some(x => x.id === p.id) ? pickBatchSheet(p.batchId) : pickSheetFor([p]);
+      for (const r of sheet.rows) {
         if (r.orders.some(o => o.pickListId === p.id)) add(r.key, pullTickKey(r.key, r.kind, r.locationId));
       }
     } else if (p) {
@@ -9443,9 +9660,10 @@ window.G = (function () {
   // plan (optional, Warehouse Mode): what's already in hand, see rfPlanFor.
   function pickSheetFor(lists, plan) {
     const remaining = new Map([...state.cards, ...state.sealed].map(r => [r.id, availableQty(r)]));
-    const totes = plan ? null : totesByStack(lists);
+    // Copies already picked in Warehouse Mode are in their container (#397): the
+    // desk's sheet of such a ticket is the walk's, so it doesn't ask for them again.
+    if (!plan && lists.some(p => p.status === "open" && rfPullsOf(p).length)) plan = rfPlanFor(lists.filter(p => p.status === "open"));
     if (plan) plan.prepare(remaining);
-    else for (const [id, t] of totes) if (remaining.has(id)) remaining.set(id, Math.max(0, remaining.get(id) - t.qty));
     const rowsByKey = new Map();
     const lines = new Map();
     const add = (kind, done, it, locationId, recordId, p, qty) => {
@@ -9466,7 +9684,7 @@ window.G = (function () {
       for (const it of p.lines) {
         let shortfall;
         if (p.status === "open") {
-          const a = plan ? plan.allocate(p, it, opts, remaining) : allocateRemaining(it, opts, remaining, undefined, totes);
+          const a = plan ? plan.allocate(p, it, opts, remaining) : allocateRemaining(it, opts, remaining);
           for (const pu of a.pulls) add("pull", false, it, pu.locationId, pu.recordId, p, pu.take);
           shortfall = a.shortfall;
           if (shortfall > 0) add("short", false, it, null, null, p, shortfall);
@@ -9558,14 +9776,14 @@ window.G = (function () {
      part: allocatePick(it) is recomputed fresh on every render, so once
      this stack's quantity is corrected down, the existing pick-priority
      sort in allocateFrom naturally routes the shortfall to the next-best
-     location on its own. `foundQty` is what's on the shelf: copies in a tote
-     aren't missing, so the book keeps them (bookFromShelf, #395). */
+     location on its own. `foundQty` is what's on the shelf: lent copies aren't
+     missing, so the book keeps them (bookFromShelf). */
   function chasePickAdjust(recordId, foundQty, note, kind) {
     const rec = (kind === "sealed" ? state.sealed : state.cards).find(x => x.id === recordId);
     if (!rec) return null;
     const oldQty = rec.quantity;
-    // What was found is what's on the shelf; lent copies (#336) and copies in a tote are owned but not there.
-    const newQty = Math.max(0, Math.min(oldQty, bookFromShelf(rec, Number(foundQty) || 0, totesByStack())));
+    // What was found is what's on the shelf; lent copies (#336) are owned but not there.
+    const newQty = Math.max(0, Math.min(oldQty, bookFromShelf(rec, Number(foundQty) || 0)));
     if (newQty === oldQty) return rec;
     removeCost(rec, oldQty - newQty);
     rec.quantity = newQty;
@@ -9598,7 +9816,7 @@ window.G = (function () {
     const it = p && p.lines.find(l => pickKey(l) === key);
     if (!p || p.status !== "picked" || !it || !it.pickedResult || !(it.pickedResult.shortfall > 0)) return null;
     const need = it.pickedResult.shortfall;
-    const a = allocatePick(Object.assign({}, it, { qty: need }), pickListAllocOpts(p), pickHolders(p));
+    const a = allocatePick(Object.assign({}, it, { qty: need }), pickListAllocOpts(p));
     const flag = COUNT_FLAG[it.kind === "sealed" ? "sealed" : "cards"];
     const sellOnly = !!pickListAllocOpts(p);
     // A bin with copies of this printing on the book is taken from (onBook); "found in the bin" is for a bin the book says is empty.
@@ -9636,10 +9854,39 @@ window.G = (function () {
       // The copies are physically here, so the book gains them and the pick takes them: one step.
       pulls.push({ rec, take: want, back: true });
     } else {
-      const a = allocatePick(Object.assign({}, it, { qty: want }), pickListAllocOpts(p), pickHolders(p));
+      const a = allocatePick(Object.assign({}, it, { qty: want }), pickListAllocOpts(p));
       for (const pu of a.pulls) pulls.push({ rec: (sealed ? state.sealed : state.cards).find(x => x.id === pu.recordId), take: pu.take });
     }
     if (!pulls.length || pulls.some(x => !x.rec)) return { ok: false, error: "No copies on the book in any bin to take." };
+    // Picked since #397: the chased copies join the rest in PICK (or wherever the
+    // ticket's copies are now) and leave stock at Ship, with its sale.
+    if (p.shipTakes) {
+      const here = pulledStacks(p)[0];
+      const dest = here ? here.r.locationId : virtualHome("pick").id;
+      let taken = 0;
+      for (const { rec: r, take, back } of pulls) {
+        if (back) {
+          const unit = Number(r.costQty) > 0 ? r.avgCost
+            : (stacksMatching(it).find(x => x !== r && Number(x.costQty) > 0 && x.avgCost != null) || {}).avgCost;
+          const oldQty = r.quantity;
+          r.quantity += take;
+          if (unit != null) applyCost(r, take, unit);
+          logAudit(sealed
+            ? { action: "sealed-edit", name: r.name, qty: take, oldQty, newQty: r.quantity, to: locName(r.locationId), note: "Chase of a short on " + p.id + ": found in the bin" }
+            : { action: "chase-pick", ...auditCard(r), qty: take, oldQty, newQty: r.quantity, to: locName(r.locationId), note: "Chase of a short on " + p.id + ": found in the bin" });
+        }
+        res.pulls.push({ locationId: r.locationId, qty: take });
+        pickInto(r, dest, take, p, key, "Chase of a short on " + p.id, sealed);
+        taken += take;
+      }
+      state.cards = state.cards.filter(r => r.quantity > 0);
+      res.shortfall -= taken;
+      if (o.foundAt) {
+        const loc = locById(o.foundAt), f = COUNT_FLAG[sealed ? "sealed" : "cards"];
+        if (loc && loc[f] && String(loc[f].reason || "").includes(p.id)) loc[f] = null;
+      }
+      return { ok: true, taken, stillShort: res.shortfall, ticketShort: pickListIsShort(p) };
+    }
     const keepPutBack = isCounterSale(p) || isManapoolOrderTicket(p);
     let value = 0, cogs = 0, revenue = 0, taken = 0;
     for (const { rec: r, take, back } of pulls) {
@@ -9835,8 +10082,9 @@ window.G = (function () {
       }
       const lists = p.batchId ? pickBatchLists(p.batchId) : [p];
       const open = lists.filter(x => x.status === "open");
-      const toPack = lists.filter(x => rfWasPickedHere(x) && !x.packedAt);
-      if (!open.length && !toPack.length) continue;
+      // Picked here and waiting for its next floor step: Stage, or Pack when the store doesn't stage (#397).
+      const after = lists.map(rfAfterPick).filter(Boolean);
+      if (!open.length && !after.length) continue;
       const target = { kind: p.batchId ? "batch" : "ticket", id: p.batchId || p.id };
       const canWork = rfCanWork(target, user);
       const named = open.length > 0 && lists.some(x => x.batchNamed);
@@ -9848,7 +10096,7 @@ window.G = (function () {
         title: p.batchId ? "Batch of " + lists.length + " orders" : pickListTag(p),
         orders: lists.map(pickListTag), cards: lineCardCount(lists),
         lines: lists.reduce((n, x) => n + x.lines.length, 0),
-        stage: open.length ? "pick" : "pack",
+        stage: open.length ? "pick" : after.includes("stage") ? "stage" : "pack",
         started: open.some(rfHasProgress),
         // An unstarted batch sits here for whoever claims it first (owner, 2026-10-31).
         unclaimed: !!p.batchId && rfBatchIsOpen(lists),
@@ -9893,15 +10141,16 @@ window.G = (function () {
      desk carry over as copies in hand, so nobody is sent to pull them again. */
   function rfStartWork(target, user) {
     const who = assigneeOf(user);
-    if (!who || !rfCanWork(target, user)) return false;
+    // Numbered containers (#397): the tote or cart is scanned first (rfAssignContainer).
+    if (!who || !rfCanWork(target, user) || rfNeedsTote(target)) return false;
     const lists = rfTargetLists(target).filter(p => p.status === "open");
     const byId = new Map(lists.map(p => [p.id, p]));
-    for (const row of rfPickWalk(target).rows) {
-      if (row.held || !row.orders.every(o => tickedSet(byId.get(o.pickListId)).has(row.tick))) continue;
-      for (const o of row.orders) rfAddHeld(byId.get(o.pickListId), row, o.need);
-    }
+    // Rows ticked at the desk before the floor started are picked: their copies move
+    // into the container like any Picked (#397), so the walk doesn't send anyone back.
+    const ticked = rfPickWalk(target).rows.filter(row => !row.held && row.need && row.orders.every(o => tickedSet(byId.get(o.pickListId)).has(row.tick)));
     for (const p of lists) { p.rfPicker = Object.assign({}, who); delete p.rfReleased; }
     if (target.kind === "batch") assignPickBatch(target.id, user);
+    for (const row of ticked) rfConfirmPull(target, row.id);
     return true;
   }
   /* Release (owner, 2026-10-31): a picker gives back their own work, a Manager or
@@ -9955,23 +10204,178 @@ window.G = (function () {
     image: (rec && rec.imageUrl) || (it.kind === "sealed" && it.tcgplayerProductId
       ? "https://tcgplayer-cdn.tcgplayer.com/product/" + encodeURIComponent(it.tcgplayerProductId) + "_200w.jpg" : "")
   });
-  /* Copies in the picker's hands. p.rfPulls is [{ key, recordId, locationId,
-     name, qty }]: per ticket, per stack, how many have been confirmed. Stock
-     doesn't move until Finish, so this is the only record of what's physically
-     been pulled, and Finish takes exactly this off (rfFinishPicking). One
-     field of the ticket for the sync merge, like pickedKeys; a started ticket
-     has one picker, so nobody else is writing it. */
+  /* ---------- Where picked cards live (#397) ----------
+     Flow: docs/flows/pick-home.dot. Each store chooses (Settings, pickHome): one
+     virtual location, PICK, made the first time it's needed and never scanned; or
+     numbered containers: totes, and carts of totes, with GRIMBIN labels, the picker
+     scanning one at the start. Picked moves the copies off the bin into the ticket's
+     container right away (pickInto, the desk's moveCopies), so a bin's book is its
+     shelf. The optional Stage step (stageOn) moves them on to a staging lane (or the
+     virtual STAGE) and frees the tote; Ship takes them off stock (shipPickedStock). */
+  const pickHomeMode = () => (state.settings && state.settings.pickHome === "containers" ? "containers" : "pick");
+  const stageOn = () => !!(state.settings && state.settings.stageOn);
+  /* PICK or STAGE, made the first time it's needed. A fixed id, so two devices
+     making it before either saves make the same row (no createdAt: identical, so the sync merge sees one add),
+     and so does the server's carry-over (pickHomeCarryOver.js). */
+  function virtualHome(kind) {
+    let loc = state.locations.find(l => l.container === kind && l.virtual);
+    if (!loc) {
+      loc = newLocation({ id: kind === "stage" ? "loc-stage" : "loc-pick", name: kind === "stage" ? "STAGE" : "PICK", type: kind === "stage" ? "Staging area" : "Pick area", container: kind, virtual: true });
+      state.locations.push(loc);
+    }
+    return loc;
+  }
+  const byNatural = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: "base" });
+  const cartTotes = cartId => state.locations.filter(l => l.container === "pick" && l.cartId === cartId).sort(byNatural);
+  const stageLanes = () => state.locations.filter(l => l.container === "stage" && !l.virtual).sort(byNatural);
+  /* Settings makes the numbered containers (#397), as locations, so their labels print
+     on Locations like any bin's. kind "tote" or "lane": count of them, named PREFIX-01,
+     PREFIX-02... after the highest already there. "cart": one cart named `name` with
+     `count` totes on it, NAME-1, NAME-2... -> the locations made. */
+  function makeContainers(kind, opts) {
+    const o = opts || {};
+    const count = Math.max(0, Math.min(200, parseInt(o.count, 10) || 0));
+    const taken = new Set(state.locations.map(l => String(l.name).toLowerCase()));
+    const made = [];
+    const add = seed => { const l = createLocation(seed); state.locations.push(l); taken.add(String(l.name).toLowerCase()); made.push(l); return l; };
+    if (kind === "cart") {
+      const name = String(o.name || "").trim().slice(0, 40);
+      if (!name || taken.has(name.toLowerCase()) || !count) return made;
+      const cart = add({ name, type: "Cart", container: "cart" });
+      for (let i = 1; i <= count; i++) {
+        let n = name + "-" + i;
+        while (taken.has(n.toLowerCase())) n += "b";
+        add({ name: n, type: "Tote", container: "pick", cartId: cart.id });
+      }
+    } else if (kind === "tote" || kind === "lane") {
+      const prefix = String(o.prefix || (kind === "lane" ? "LANE" : "TOTE")).trim().slice(0, 30);
+      if (!prefix || !count) return made;
+      const head = prefix.toLowerCase() + "-";
+      const numberOf = name => {
+        const s = String(name).toLowerCase();
+        const rest = s.startsWith(head) ? s.slice(head.length) : "";
+        return /^[0-9]+$/.test(rest) ? Number(rest) : 0;
+      };
+      let next = state.locations.reduce((m, l) => Math.max(m, numberOf(l.name)), 0) + 1;
+      for (let i = 0; i < count; i++, next++) {
+        add({ name: prefix + "-" + String(next).padStart(2, "0"), type: kind === "lane" ? "Staging lane" : "Tote", container: kind === "lane" ? "stage" : "pick" });
+      }
+    }
+    if (made.length) logAudit({ action: "location", note: "Made " + made.length + " " + (kind === "cart" ? "cart location" + (made.length === 1 ? "" : "s") : kind === "lane" ? "staging lane" + (made.length === 1 ? "" : "s") : "tote" + (made.length === 1 ? "" : "s")) + ": " + made.map(l => l.name).join(", ") });
+    return made;
+  }
+  const containerKindWord = l => (!l || !l.container ? "" : l.virtual ? (l.container === "stage" ? "staging area" : "pick area")
+    : l.container === "cart" ? "cart" : l.container === "stage" ? "staging lane" : "tote");
+  // Every stack picked for this ticket, wherever it sits now: [{ r, sealed }].
+  function pulledStacks(p) {
+    const out = [];
+    if (!p) return out;
+    for (const r of state.cards) if (r.pickedFor === p.id && r.quantity > 0) out.push({ r, sealed: false });
+    for (const r of state.sealed) if (r.pickedFor === p.id && r.quantity > 0) out.push({ r, sealed: true });
+    return out;
+  }
+  /* Is this tote taken? "" when it's free, else what holds it: a ticket's tag, or
+     "cards" for copies still in it (a cancel's, waiting for put-away). A tote holds
+     its ticket until Stage or Ship frees it. `except` (lists) don't count. */
+  function toteBusy(locId, except) {
+    const skip = new Set((except || []).map(p => p.id));
+    const holder = pickLists().find(p => !skip.has(p.id) && p.rfTote === locId && (p.status === "open" || p.status === "picked"));
+    if (holder) return pickListTag(holder);
+    const inIt = r => r.locationId === locId && r.quantity > 0 && !(r.pickedFor && skip.has(r.pickedFor));
+    return state.cards.some(inIt) || state.sealed.some(inIt) ? "cards" : "";
+  }
+  // The container this ticket's picks go into: its tote, else PICK.
+  function rfHomeFor(p) {
+    const t = p && p.rfTote ? locById(p.rfTote) : null;
+    return t && t.container === "pick" ? t : virtualHome("pick");
+  }
+  // Numbered containers: does any open ticket of this work still need a tote before Start?
+  function rfNeedsTote(target) {
+    if (pickHomeMode() !== "containers") return false;
+    return rfTargetLists(target).some(p => p.status === "open" && p.lines.length && !(p.rfTote && locById(p.rfTote)));
+  }
+  /* The picker scans a container at the start (owner, 2026-12-23: they choose per
+     batch). A tote takes the whole ticket or batch (sorted at the pack bench); a
+     cart gives each ticket one of its free totes, in bagging order, and each pick
+     says which. -> { ok, problem, scanned, assigned: [{ tag, tote }] }. problem:
+     "not-a-label", "unknown-bin", "not-a-tote", "busy" (busy: what holds it) or
+     "cart-full" (free, need). */
+  function rfAssignContainer(target, text) {
+    const t = String(text == null ? "" : text).trim();
+    if (t.slice(0, BIN_LABEL_PREFIX.length).toUpperCase() !== BIN_LABEL_PREFIX) return { ok: false, problem: "not-a-label" };
+    const loc = binFromLabel(t);
+    if (!loc) return { ok: false, problem: "unknown-bin" };
+    const lists = rfTargetLists(target).filter(p => p.status === "open" && p.lines.length && !(p.rfTote && locById(p.rfTote)));
+    if (!lists.length) return { ok: true, scanned: loc, assigned: [] };
+    let assigned;
+    if (loc.container === "cart") {
+      const free = cartTotes(loc.id).filter(x => !toteBusy(x.id));
+      if (free.length < lists.length) return { ok: false, problem: "cart-full", scanned: loc, free: free.length, need: lists.length };
+      assigned = sortBagOrders(lists).map((p, i) => { p.rfTote = free[i].id; return { tag: pickListTag(p), tote: free[i].name }; });
+    } else if (loc.container === "pick" && !loc.virtual) {
+      const busy = toteBusy(loc.id);
+      if (busy) return { ok: false, problem: "busy", scanned: loc, busy };
+      for (const p of lists) p.rfTote = loc.id;
+      assigned = lists.map(p => ({ tag: pickListTag(p), tote: loc.name }));
+    } else return { ok: false, problem: "not-a-tote", scanned: loc };
+    logAudit({ action: "pick-assigned", from: loc.name,
+      note: "Picking " + lists.map(pickListTag).join(", ") + " into " + [...new Set(assigned.map(a => a.tote))].join(", ") });
+    return { ok: true, scanned: loc, assigned };
+  }
+  /* Copies into a container for a ticket's line: the desk's own move (cost slice,
+     merge, audit), marked as picked for it. `took` (optional, completionTakes)
+     records what changed for the repeat-completion guard (#214): the source, the
+     stack it joins, or the new stack itself. */
+  function pickInto(rec, destId, n, p, key, why, isSealed, took) {
+    const marks = { pickedFor: p.id, pickedKey: key };
+    const kind = isSealed ? "sealed" : "cards";
+    const keyOf = isSealed ? sealedKey : idKey;
+    const destKey = keyOf(Object.assign({}, rec, { locationId: destId, held: rec.held }, marks));
+    const list = () => (isSealed ? state.sealed : state.cards);
+    const before = list().find(x => x !== rec && keyOf(x) === destKey);
+    if (took) { took.touch(rec, isSealed); if (before) took.touch(before, isSealed); }
+    if (isSealed) moveSealedCopies(rec, destId, n, why, marks);
+    else moveCopies(rec, destId, n, why, marks);
+    if (took && !before) {
+      const made = list().find(x => keyOf(x) === destKey);
+      if (made) took.add(made, kind);
+    }
+  }
+  /* A Manapool order's copies came off Manapool's listing when it sold (#86): the
+     local listed count drops by what leaves the bin, before the move caps it. Only
+     once per ticket (listedSettled), as completePickList always did. -> how many. */
+  function lowerOnPick(p, rec, n, isSealed, touch) {
+    if (!rec || p.source !== "manapool" || p.listedSettled) return 0;
+    if (new Set(p.listedSettledKeys || []).has(settledListingKey(rec, isSealed))) return 0;
+    const was = Number(rec.listedQty) || 0;
+    lowerListedForSale(rec, n, p.id, isSealed, touch || (() => {}));
+    return Math.max(0, was - (Number(rec.listedQty) || 0));
+  }
+
+  /* Copies in the picker's container. p.rfPulls is [{ key, recordId, locationId,
+     name, qty, toId, cond, lowered }]: per ticket, per stack it came from, how many
+     have been confirmed, the container they went into (toId) and how far the move
+     lowered the bin's listed count. The copies themselves are stacks marked
+     pickedFor (pickInto), so the bin's book already matches its shelf; this is the
+     walk's record of where they came from, so a Reverse can take them back. One
+     field of the ticket for the sync merge, like pickedKeys; a started ticket has
+     one picker, so nobody else is writing it. */
   const rfPullsOf = p => (p && Array.isArray(p.rfPulls) ? p.rfPulls : []);
-  function rfAddHeld(p, row, qty) {
+  function rfAddHeld(p, row, qty, extra) {
     if (!p || !(qty > 0)) return;
     const pulls = rfPullsOf(p).slice();
     const by = me ? (me.displayName || me.username || "") : "";
+    const x = extra || {};
     const at = pulls.findIndex(h => h.key === row.key && h.recordId === row.recordId);
     if (at >= 0) {
       const names = String(pulls[at].by || "").split(", ").filter(Boolean);
       if (by && !names.includes(by)) names.push(by);
-      pulls[at] = Object.assign({}, pulls[at], { qty: pulls[at].qty + qty, by: names.join(", ") });
-    } else pulls.push({ key: row.key, recordId: row.recordId, locationId: row.locationId, name: row.name, qty, by });
+      pulls[at] = Object.assign({}, pulls[at], { qty: pulls[at].qty + qty, by: names.join(", "),
+        lowered: (Number(pulls[at].lowered) || 0) + (Number(x.lowered) || 0) }, x.toId ? { toId: x.toId } : null);
+    } else {
+      pulls.push(Object.assign({ key: row.key, recordId: row.recordId, locationId: row.locationId, name: row.name, qty, by },
+        x.toId ? { toId: x.toId } : null, x.cond ? { cond: x.cond } : null, x.lowered ? { lowered: x.lowered } : null));
+    }
     p.rfPulls = pulls;
   }
   // Who pulled this entry; an older one with no name goes by who has the ticket.
@@ -9979,52 +10383,31 @@ window.G = (function () {
     const recorded = String(h.by || "").split(", ").filter(Boolean);
     return recorded.length ? recorded : [(p.rfReleased && p.rfReleased.name) || (p.rfPicker && p.rfPicker.name) || ""].filter(Boolean);
   }
-  /* In-process stock, per stack (#395): what's in totes on open tickets, off the
-     shelf and still on the book until Finish. record id -> { qty, by: [names] }.
-     `except` (lists) leaves those tickets' own totes out. One pass over the
-     tickets: build it once per screen or count, not per stack. */
-  function totesByStack(except) {
-    const skip = new Set((except || []).map(p => p.id));
-    const out = new Map();
-    for (const p of pickLists()) {
-      if (p.status !== "open" || skip.has(p.id)) continue;
-      for (const h of rfPullsOf(p)) {
-        if (!out.has(h.recordId)) out.set(h.recordId, { qty: 0, by: [] });
-        const t = out.get(h.recordId);
-        t.qty += h.qty;
-        for (const n of rfPullerNames(p, h)) if (!t.by.includes(n)) t.by.push(n);
-      }
-    }
-    return out;
+  /* What should be on the shelf: what's owned, less what's lent. Copies held on an
+     open receipt (#388) are on the shelf, so they're counted and they move; they
+     just aren't free to pick or list (availableQty). Copies picked for a ticket
+     (#397) are in their container, a stack of their own. */
+  function shelfQty(r) {
+    return Math.max(0, (Number(r && r.quantity) || 0) - lentQty(r));
   }
-  /* What should be on the shelf: what's owned, less what's lent and what's in totes.
-     Copies held on an open receipt (#388) are on the shelf, so they're counted
-     and they move; they just aren't free to pick or list (availableQty). A
-     held stack is never picked, so it never has a tote of its own. */
-  function shelfQty(r, totes) {
-    return Math.max(0, (Number(r && r.quantity) || 0) - lentQty(r) - ((totes && totes.get(r.id)) || { qty: 0 }).qty);
+  /* The rule for anything that counts a stack (owner, 2026-10-31): book = what was
+     found on the shelf, plus what's lent. Picked copies left the bin's stack when
+     they were picked (#397), so a count never has to allow for them. */
+  function bookFromShelf(r, found) {
+    return found + lentQty(r);
   }
-  /* The rule for anything that counts a stack (owner, 2026-10-31): book = what
-     was found on the shelf, plus what's lent, plus what's in totes. So Finish,
-     which takes the tote off, leaves the book matching the shelf, and nobody is
-     told to put back copies that are legitimately in hand. */
-  function bookFromShelf(r, found, totes) {
-    return found + lentQty(r) + ((totes && totes.get(r.id)) || { qty: 0 }).qty;
+  // A stack picked for a ticket, in words: "Picked for #1234 (PICK-2026-0012)", or "".
+  function pickedOn(r) {
+    if (!r) return "";
+    if (r.putAway) return "Released by a cancelled order: put it away";
+    if (!r.pickedFor) return "";
+    const p = pickLists().find(x => x.id === r.pickedFor);
+    return "Picked for " + (p ? pickListTag(p) + (pickListTag(p) !== p.id ? " (" + p.id + ")" : "") : r.pickedFor);
   }
-  // The line a screen that asks for a count shows beside a stack with copies in a tote.
-  function toteHeld(t) {
-    const mine = me ? (me.displayName || me.username || "") : "";
-    const who = t.by.map(n => (n === mine ? "you" : n)).join(" and ");
-    return t.qty + " in a tote" + (who ? ", pulled by " + who : "");
-  }
-  function toteWords(t) {
-    if (!t || !t.qty) return "";
-    return toteHeld(t) + ". Don't count " + (t.qty === 1 ? "it" : "those") + ".";
-  }
-  /* Copies in a tote, for the desk (owner, 2026-10-31). While a ticket or its
-     batch has any, the desk can't complete, discard, chase or edit it: its own
-     completion would allocate from scratch and the book would drift. { cards,
-     by: [names] } across the whole batch, or null. */
+  /* Copies pulled in Warehouse Mode, for the desk (owner, 2026-10-31). While a
+     ticket or its batch has any, the desk can't complete, discard, chase or edit
+     it: its own completion would allocate from scratch. { cards, by: [names] }
+     across the whole batch, or null. */
   function pickListInHand(p) {
     if (!p) return null;
     const lists = (p.batchId ? pickBatchLists(p.batchId) : [p]).filter(x => x.status === "open");
@@ -10038,44 +10421,46 @@ window.G = (function () {
     }
     return { cards, by: [...names] };
   }
-  /* The walk's sheet, the desk's pickSheetFor with one difference: copies in
-     hand stay where they are, and only the rest of each line is allocated, from
-     what's left on the shelf. So a short never moves what's in the bag, and a
-     line that needs more from a bin already passed shows as that row wanting
-     the difference. Copies another open ticket's picker is holding aren't on
-     the shelf for anyone either. What can't be kept (the desk cut the line, or
-     the stack is gone) comes back as `extras`, to put back. */
+  /* The walk's sheet, the desk's pickSheetFor with one difference: copies already
+     picked stay where they are, and only the rest of each line is allocated, from
+     what's on the shelf. So a short never moves what's in the container, and a line
+     that needs more from a bin already passed shows as that row wanting the
+     difference. A pull is kept only as far as its copies are still in the container;
+     what can't be kept (the desk cut the line) comes back as `extras`, to put back. */
   function rfPlanFor(openLists) {
-    const kept = new Map(), byLine = new Map(), heldAll = new Map(), heldRow = new Map(), heldOrder = new Map(), extras = [];
+    const kept = new Map(), byLine = new Map(), heldRow = new Map(), heldOrder = new Map(), heldRec = new Map(), extras = [];
     const bump = (m, k, n) => m.set(k, (m.get(k) || 0) + n);
     const plan = {
-      byLine, heldAll, heldRow, heldOrder, extras,
-      prepare(remaining) {
-        const take = (id, n) => { if (remaining.has(id)) remaining.set(id, Math.max(0, remaining.get(id) - n)); };
-        for (const [id, t] of totesByStack(openLists)) { take(id, t.qty); bump(heldAll, id, t.qty); }
+      byLine, heldRow, heldOrder, heldRec, extras,
+      prepare() {
         for (const p of openLists) {
           const room = new Map();
           for (const l of p.lines) bump(room, pickKey(l), Number(l.qty) || 0);
+          const inHome = new Map(), recOf = new Map();
+          for (const s of pulledStacks(p)) { bump(inHome, s.r.pickedKey, s.r.quantity); if (!recOf.has(s.r.pickedKey)) recOf.set(s.r.pickedKey, s.r); }
           const lineKept = new Map();
           for (const h of rfPullsOf(p)) {
-            const keep = Math.max(0, Math.min(h.qty, room.get(h.key) || 0, remaining.get(h.recordId) || 0));
+            // What of this pull really is in the container; a copy the book no longer
+            // has there isn't in hand, so its row opens again rather than being put back.
+            const there = Math.max(0, Math.min(h.qty, inHome.get(h.key) || 0));
+            const keep = Math.min(there, Math.max(0, room.get(h.key) || 0));
+            bump(inHome, h.key, -there);
             if (keep) {
-              take(h.recordId, keep);
               bump(room, h.key, -keep);
-              bump(heldAll, h.recordId, keep);
               const rowId = h.key + "@" + h.recordId;
               bump(heldRow, rowId, keep);
               bump(heldOrder, p.id + "|" + rowId, keep);
+              if (!heldRec.has(rowId)) heldRec.set(rowId, recOf.get(h.key));
               if (!lineKept.has(h.key)) lineKept.set(h.key, []);
               lineKept.get(h.key).push({ recordId: h.recordId, locationId: h.locationId, take: keep });
             }
-            if (h.qty > keep) extras.push({ pickListId: p.id, key: h.key, recordId: h.recordId, locationId: h.locationId, name: h.name, qty: h.qty - keep });
+            if (there > keep) extras.push({ pickListId: p.id, key: h.key, recordId: h.recordId, locationId: h.locationId, name: h.name, qty: there - keep });
           }
           kept.set(p.id, lineKept);
         }
       },
       allocate(p, it, opts, remaining) {
-        const q = (kept.get(p.id) && kept.get(p.id).get(pickKey(it))) || [];
+        const q = ((kept.get(p.id) && kept.get(p.id).get(pickKey(it))) || []).map(x => Object.assign({}, x));
         const pulls = [];
         let left = Number(it.qty) || 0;
         while (left > 0 && q.length) {
@@ -10085,7 +10470,7 @@ window.G = (function () {
           q[0].take -= n;
           if (!q[0].take) q.shift();
         }
-        // An order Manapool cancelled (#489) wants nothing more: only what's in hand stays on it,
+        // An order Manapool cancelled (#489) wants nothing more: only what's picked stays on it,
         // so its unpicked lines never hold up the rest of a batch.
         const rest = left > 0 && !pickOrderCancelled(p) ? allocateRemaining(Object.assign({}, it, { qty: left }), opts, remaining) : { pulls: [], shortfall: 0 };
         const out = { pulls: pulls.concat(rest.pulls), shortfall: rest.shortfall };
@@ -10097,7 +10482,7 @@ window.G = (function () {
   }
   /* The walk: pulls in pick order (bin by bin, the batch sheet's order), each
      with who it's for. A row's `qty` is all this stack gives, `held` what's
-     already in hand and `need` the difference, so a row re-opened by a short
+     already picked and `need` the difference, so a row re-opened by a short
      asks only for what's missing. Recomputed from live stock every time, which
      is what makes a short pick reroute. `skipped` (optional, location ids in
      the order they were skipped) sends those stops to the end of the walk;
@@ -10108,6 +10493,9 @@ window.G = (function () {
     const plan = rfPlanFor(openLists);
     const sheet = pickSheetFor(openLists, plan);
     const tags = new Map(lists.map(p => [p.id, pickListTag(p)]));
+    const byId = new Map(lists.map(p => [p.id, p]));
+    const numbered = pickHomeMode() === "containers";
+    const toteOf = id => { const p = byId.get(id); return numbered && p && p.rfTote ? locName(p.rfTote) : ""; };
     const recs = lazyRecordMap();
     let rows = [];
     for (const r of sheet.rows) {
@@ -10116,16 +10504,15 @@ window.G = (function () {
       const rec = recs().get(r.recordId);
       const held = plan.heldRow.get(id) || 0;
       const need = Math.max(0, r.qty - held);
-      rows.push(Object.assign(rfCardFields(r.line, rec), {
+      rows.push(Object.assign(rfCardFields(r.line, rec || plan.heldRec.get(id)), {
         id, key: r.key, recordId: r.recordId, locationId: r.locationId, bin: locName(r.locationId), sorted: !!rec && rfBinSorted(r.locationId),
         tick: pullTickKey(r.key, "pull", r.locationId),
         qty: r.qty, held, need, picked: need === 0,
-        // What should still be in the bin: copies in anyone's hands have left it.
-        shelfQty: rec ? Math.max(0, availableQty(rec) - (plan.heldAll.get(r.recordId) || 0)) : 0,
-        heldInBin: plan.heldAll.get(r.recordId) || 0,
+        // What should still be in the bin: picked copies have left it (#397).
+        shelfQty: rec ? availableQty(rec) : 0,
         orders: r.orders.map(o => {
-          const inHand = plan.heldOrder.get(o.pickListId + "|" + id) || 0;
-          return { pickListId: o.pickListId, tag: tags.get(o.pickListId), qty: o.qty, need: Math.max(0, o.qty - inHand) };
+          const done = plan.heldOrder.get(o.pickListId + "|" + id) || 0;
+          return { pickListId: o.pickListId, tag: tags.get(o.pickListId), qty: o.qty, need: Math.max(0, o.qty - done), tote: toteOf(o.pickListId) };
         })
       }));
     }
@@ -10139,13 +10526,24 @@ window.G = (function () {
     const shorts = sheet.rows.filter(r => r.kind === "short").map(r => ({
       key: r.key, name: r.line.name || "", qty: r.qty, orders: r.orders.map(o => tags.get(o.pickListId))
     }));
-    const stage = openLists.length ? "pick" : lists.some(p => rfWasPickedHere(p) && !p.packedAt) ? "pack" : "done";
+    const stage = openLists.length ? "pick" : lists.some(p => rfAfterPick(p) === "stage") ? "stage"
+      : lists.some(p => rfAfterPick(p) === "pack") ? "pack" : "done";
+    // Waiting for Stage: what's picked, and where it is now.
+    let toStage = null;
+    if (stage === "stage") {
+      const waiting = lists.filter(p => rfAfterPick(p) === "stage");
+      const st = waiting.flatMap(pulledStacks);
+      toStage = { tags: waiting.map(pickListTag), cards: st.reduce((n, s) => n + s.r.quantity, 0), where: [...new Set(st.map(s => locName(s.r.locationId)))] };
+    }
     return {
-      stage, rows, next, shorts, tags: lists.map(p => tags.get(p.id)),
-      // A desk reassign clears rfReleased, but the pulls still say who has the tote.
+      stage, rows, next, shorts, tags: lists.map(p => tags.get(p.id)), toStage,
+      // Numbered containers: the totes this work goes into, once scanned.
+      totes: [...new Set(openLists.map(p => toteOf(p.id)).filter(Boolean))],
+      needsTote: rfNeedsTote(target),
+      // A desk reassign clears rfReleased, but the pulls still say who picked them.
       releasedBy: (openLists.find(p => p.rfReleased) || { rfReleased: {} }).rfReleased.name ||
         ((openLists.length && pickListInHand(openLists[0])) || { by: [] }).by.join(" and "),
-      // Copies the picker should put back: the row dropped below what's in hand.
+      // Copies the picker should put back: the row dropped below what's picked.
       putBack: plan.extras.map(x => ({ id: x.pickListId + "|" + x.key + "@" + x.recordId, pickListId: x.pickListId, key: x.key, recordId: x.recordId,
         locationId: x.locationId, bin: locName(x.locationId), name: x.name || "", qty: x.qty })),
       stopNo: next ? stops.indexOf(next.locationId) + 1 : stops.length, stops: stops.length,
@@ -10157,8 +10555,16 @@ window.G = (function () {
       binCards: next ? rows.filter(r => r.need > 0 && r.locationId === next.locationId).reduce((n, r) => n + r.need, 0) : 0
     };
   }
-  /* The desk's ticks follow what's in hand: a place is ticked once every stack
-     of that line there is fully in hand, and un-ticked when one re-opens. */
+  /* After Finish in Warehouse Mode: "stage" when the store stages (the picker's
+     last step, owner 2026-12-23: packing is the desk's), else "pack" until packed. */
+  function rfAfterPick(p) {
+    if (!rfWasPickedHere(p)) return null;
+    // An order Manapool cancelled goes to Pack, which says to set it aside (#489).
+    if (stageOn() && p.shipTakes && !pickOrderCancelled(p)) return p.stagedAt ? null : "stage";
+    return p.packedAt ? null : "pack";
+  }
+  /* The desk's ticks follow what's picked: a place is ticked once every stack
+     of that line there is fully picked, and un-ticked when one re-opens. */
   function rfSyncTicks(target, known) {
     const walk = known || rfPickWalk(target);
     const placeDone = new Map();
@@ -10168,40 +10574,96 @@ window.G = (function () {
       p.pickedKeys = [...new Set(onThis.filter(k => placeDone.get(k)))];
     }
   }
-  /* The picker has what this row still needs in hand. */
+  /* The picker has what this row still needs: the copies move off the bin into
+     each order's container now (#397), so the bin's book is its shelf again. No
+     latest-stock check first (it has to stay instant at every bin): the picker is
+     holding the copies, and the move saves as a change in quantity, so a save that
+     landed meanwhile still adds up. Only what the book still has there moves; a row
+     the book can't fill stays open, for a Short. */
   function rfConfirmPull(target, rowId, skipped) {
     const walk = rfPickWalk(target, skipped);
     const row = walk.rows.find(r => r.id === rowId);
     if (!row || !row.need) return false;
     const byId = new Map(rfTargetLists(target).map(p => [p.id, p]));
-    for (const o of row.orders) rfAddHeld(byId.get(o.pickListId), row, o.need);
-    // Nothing else moves on a confirm, so this walk still holds: no need to
-    // work it all out again on a phone at 70k stacks.
-    row.need = 0;
+    const list = row.sealed ? state.sealed : state.cards;
+    let moved = 0;
+    for (const o of row.orders) {
+      const p = byId.get(o.pickListId);
+      if (!p || !o.need) continue;
+      const rec = list.find(x => x.id === row.recordId);   // again each time: a move can empty it
+      const n = Math.min(o.need, rec ? availableQty(rec) : 0);
+      if (!n) continue;
+      const home = rfHomeFor(p);
+      const lowered = lowerOnPick(p, rec, n, row.sealed);
+      const cond = row.sealed ? "" : (rec.condition || "NM");
+      pickInto(rec, home.id, n, p, row.key, "Picked for " + p.id + " in Warehouse Mode", row.sealed);
+      rfAddHeld(p, row, n, { toId: home.id, cond, lowered });
+      moved += n;
+    }
+    if (!moved) return false;
+    // Only this row changed, so the walk drawn above still holds for the ticks.
+    if (moved >= row.need) row.need = 0;
     rfSyncTicks(target, walk);
     return true;
   }
+  /* n of a pull's copies from the container back to their bin (a Reverse or a put
+     back), with the listed count the pick lowered. -> how many moved. */
+  function rfBackToBin(p, h, n, why) {
+    let left = n;
+    const isSealed = String(h.key).startsWith("sealed|");
+    const mine = pulledStacks(p).filter(s => s.r.pickedKey === h.key && s.sealed === isSealed &&
+      (isSealed || !h.cond || (s.r.condition || "NM") === h.cond))
+      .sort((a, b) => (b.r.locationId === h.toId) - (a.r.locationId === h.toId));
+    const binThere = !!locById(h.locationId);
+    for (const s of mine) {
+      if (left <= 0) break;
+      const k = Math.min(left, s.r.quantity);
+      // The bin is gone: they stay in the container, released, for put-away.
+      if (!binThere) { (isSealed ? moveSealedCopies : moveCopies)(s.r, s.r.locationId, k, why, { putAway: true }); left -= k; continue; }
+      const ident = Object.assign({}, s.r);
+      if (isSealed) moveSealedCopies(s.r, h.locationId, k, why);
+      else moveCopies(s.r, h.locationId, k, why);
+      const back = Math.min(k, Number(h.lowered) || 0);
+      if (back > 0) {
+        dropPickMarks(ident);
+        ident.locationId = h.locationId;
+        const keyOf = isSealed ? sealedKey : idKey;
+        const bin = (isSealed ? state.sealed : state.cards).find(x => keyOf(x) === keyOf(ident));
+        if (bin) bin.listedQty = Math.min(bin.quantity, (Number(bin.listedQty) || 0) + back);
+        h.lowered = (Number(h.lowered) || 0) - back;
+      }
+      left -= k;
+    }
+    return n - left;
+  }
   /* A mis-tap (owner, 2026-10-31): until Finish the picker can reverse a Picked.
-     The row is asked for again. Logged, with whether the copies went back in
-     the bin: opts.returned false says nothing physically went back. */
+     The copies go back to their bin on the book; the row is asked for again.
+     Logged, with whether the copies physically went back: opts.returned false
+     says nothing went back (they never left the bin), the book moves all the same. */
   function rfReversePull(target, rowId, opts) {
     const row = rfPickWalk(target).rows.find(r => r.id === rowId);
     if (!row || !row.held) return null;
     const lists = rfTargetLists(target).filter(p => p.status === "open");
-    for (const p of lists) p.rfPulls = rfPullsOf(p).filter(h => !(h.key === row.key && h.recordId === row.recordId));
+    for (const p of lists) {
+      const mine = rfPullsOf(p).filter(h => h.key === row.key && h.recordId === row.recordId);
+      for (const h of mine) rfBackToBin(p, Object.assign({}, h), h.qty, "Picked reversed on " + p.id);
+      p.rfPulls = rfPullsOf(p).filter(h => !(h.key === row.key && h.recordId === row.recordId));
+    }
     rfSyncTicks(target);
     logAudit({ action: "pick-reversed", name: row.name, set: row.set, collector: row.collector, finish: row.finish, qty: row.held, from: row.bin,
       note: "Picked reversed in Warehouse Mode on " + lists.map(p => p.id).join(", ") + ": " +
         (opts && opts.returned === false ? "nothing went back to the bin" : row.held + " back in the bin") });
     return { bin: row.bin, name: row.name, qty: row.held };
   }
-  /* A row dropped below what's in hand (the desk cut a line, the stack's book
-     fell): the picker has put the extra back. Logged the same way. */
+  /* A row dropped below what's picked (the desk cut a line): the picker has put
+     the extra back. The copies go back to the bin on the book; logged the same way. */
   function rfPutBack(target, putBackId) {
     const x = rfPickWalk(target).putBack.find(b => b.id === putBackId);
     if (!x) return null;
     const p = pickLists().find(l => l.id === x.pickListId);
-    p.rfPulls = rfPullsOf(p).map(h => (h.key === x.key && h.recordId === x.recordId ? Object.assign({}, h, { qty: h.qty - x.qty }) : h)).filter(h => h.qty > 0);
+    const h = rfPullsOf(p).find(e => e.key === x.key && e.recordId === x.recordId);
+    if (h) rfBackToBin(p, h, x.qty, "Extra put back on " + p.id);
+    p.rfPulls = rfPullsOf(p).map(e => (e.key === x.key && e.recordId === x.recordId ? Object.assign({}, e, h, { qty: e.qty - x.qty }) : e)).filter(e => e.qty > 0);
     rfSyncTicks(target);
     logAudit({ action: "pick-reversed", name: x.name, qty: x.qty, from: x.bin,
       note: "Extra put back in Warehouse Mode on " + p.id + ": " + x.qty + " back in the bin" });
@@ -10209,8 +10671,8 @@ window.G = (function () {
   }
   /* Short pick (owner, 2026-10-31): `found` is how many of this stack are
      really still in the bin. On-hand is corrected on the spot through the same
-     chase pick the desk uses, so it's logged the same way, and copies in hand
-     still count as owned until Finish. The bin goes on the count list. The walk
+     chase pick the desk uses, so it's logged the same way; copies already picked
+     are in their container, not in this count. The bin goes on the count list. The walk
      is recomputed from the corrected stock, so the shortfall moves to the next
      bin with free copies by itself, including one the picker already passed,
      where they're sent back for the difference with a new bin check. If none
@@ -10239,29 +10701,47 @@ window.G = (function () {
       if (stillShort && !p.shortFlag) p.shortFlag = { at: new Date().toISOString(), by: me ? (me.displayName || me.username || "") : "" };
       else if (!stillShort) delete p.shortFlag;
     }
-    return { changed: true, row, found: qty, onHand: qty + row.heldInBin, sameBin, moved, short, shortOrders,
+    return { changed: true, row, found: qty, onHand: qty, sameBin, moved, short, shortOrders,
       putBack: after.putBack.map(x => ({ bin: x.bin, qty: x.qty, name: x.name })) };
   }
-  /* Picking's finished: the desk's completion, except it takes exactly what's
-     in hand instead of allocating again, so what comes off stock is what was
-     physically pulled. Refused while a stop is open or there's extra to put back,
-     or when nothing's left but orders Manapool cancelled with nothing in hand (#489). */
   /* The open orders on this ticket or batch that Manapool cancelled (#489): [{ tag, held }],
-     held = copies already in hand for it. Those finish as picked, for Cancel and put back;
-     one with nothing in hand stays open for the desk to discard. */
+     held = copies already picked for it. Those finish as picked, for Cancel; one with
+     nothing picked stays open for the desk to discard. */
   const rfCancelledOrders = target => rfTargetLists(target)
     .filter(x => x.status === "open" && x.lines.length && pickOrderCancelled(x))
     .map(x => ({ tag: pickListTag(x), held: rfPullsOf(x).reduce((n, h) => n + h.qty, 0) }));
+  /* A line's kept pulls as the container stacks that hold them, for a counter sale,
+     whose completion takes stock off right away (the pulls name the bin they came from). */
+  function homePulls(p, it, a) {
+    const key = pickKey(it), sealed = it.kind === "sealed";
+    const stacks = pulledStacks(p).filter(s => s.r.pickedKey === key && s.sealed === sealed).map(s => ({ r: s.r, left: s.r.quantity }));
+    const pulls = [];
+    for (const pu of a.pulls) {
+      let need = pu.take;
+      for (const s of stacks) {
+        if (need <= 0) break;
+        const n = Math.min(need, s.left);
+        if (n > 0) { pulls.push({ recordId: s.r.id, locationId: pu.locationId, take: n }); s.left -= n; need -= n; }
+      }
+    }
+    return { pulls, shortfall: a.shortfall };
+  }
+  /* Picking's finished: the desk's completion, except it takes exactly what's
+     picked instead of allocating again. The copies are already in their container,
+     so nothing moves (#397): the ticket is picked and waits for Stage or Pack, then
+     Ship. A counter sale still comes off stock here, from its container. Refused
+     while a stop is open or there's extra to put back, or when nothing's left but
+     orders Manapool cancelled with nothing picked (#489). */
   function rfFinishPicking(target) {
     const walk = rfPickWalk(target);
     if (walk.next || walk.putBack.length) return { pulled: 0, short: 0, done: 0, refused: true };
-    // An order Manapool cancelled (#489) with nothing in hand isn't finished: it leaves the batch
+    // An order Manapool cancelled (#489) with nothing picked isn't finished: it leaves the batch
     // and its picker, so the rest can be packed and the desk can discard it, no lock (setAside: tags).
     const all = rfTargetLists(target);
     const aside = all.filter(x => x.status === "open" && x.lines.length && pickOrderCancelled(x) && !rfPullsOf(x).length);
     for (const p of aside) {
       for (const f of BATCH_FIELDS) delete p[f];
-      delete p.rfPicker; delete p.rfReleased; delete p.rfPulls;
+      delete p.rfPicker; delete p.rfReleased; delete p.rfPulls; delete p.rfTote;
     }
     const setAside = aside.map(pickListTag);
     if (aside.length) {
@@ -10275,7 +10755,8 @@ window.G = (function () {
     const by = me ? (me.displayName || me.username || "") : "";
     let pulled = 0, short = 0, done = 0;
     for (const p of open) {
-      const out = completePickList(p.id, it => plan.byLine.get(it));
+      const counter = isCounterSale(p);
+      const out = completePickList(p.id, it => (counter ? homePulls(p, it, plan.byLine.get(it)) : plan.byLine.get(it)));
       if (p.status !== "picked") continue;
       p.rfPickedAt = p.pickedAt;
       p.rfPickedBy = by;
@@ -10284,9 +10765,54 @@ window.G = (function () {
       delete p.rfReleased;
       delete p.batchNamed;
       delete p.shortFlag;   // the frozen result says it from here (pickListIsShort)
+      if (counter) delete p.rfTote;
       pulled += out.shipped; short += out.shortLines; done++;
     }
     return { pulled, short, done, setAside, rest: open.map(p => p.id) };
+  }
+  /* Stage (#397, optional, stageOn): the picker's last step on the floor (owner,
+     2026-12-23: "the warehouse person picks and drops off the cards; the clerical
+     person packs at the desk and then ships"). Every copy picked for the ticket
+     moves out of its pick container into a staging lane (or the virtual STAGE),
+     which frees the tote for the next pick. A lane holds any number of orders.
+     The desk can stage too. -> the lane, or null. */
+  function stagePickList(pickListId, laneId) {
+    const p = pickLists().find(x => x.id === pickListId);
+    if (!p || p.status !== "picked" || !p.shipTakes || p.stagedAt || pickOrderCancelled(p)) return null;
+    const lane = laneId ? locById(laneId) : virtualHome("stage");
+    if (!lane || lane.container !== "stage") return null;
+    const why = "Staged " + p.id;
+    for (const s of pulledStacks(p)) {
+      if (s.r.locationId === lane.id) continue;
+      if (s.sealed) moveSealedCopies(s.r, lane.id, s.r.quantity, why);
+      else moveCopies(s.r, lane.id, s.r.quantity, why);
+    }
+    p.stagedAt = new Date().toISOString();
+    p.stagedTo = lane.id;
+    p.stagedBy = me ? (me.displayName || me.username || "") : "";
+    delete p.rfTote;
+    logAudit({ action: "stage", to: lane.name, note: "Staged " + p.id + " in " + lane.name });
+    return lane;
+  }
+  /* The RF's Stage step for this work: every ticket picked here and not staged yet,
+     into one lane (a scan in numbered mode; STAGE otherwise). -> { ok, problem,
+     lane, staged: [tags] }. problem: "not-a-label", "unknown-bin", "not-a-lane". */
+  function rfStageWork(target, text) {
+    let lane = null;
+    if (pickHomeMode() === "containers") {
+      const t = String(text == null ? "" : text).trim();
+      if (t.slice(0, BIN_LABEL_PREFIX.length).toUpperCase() !== BIN_LABEL_PREFIX) return { ok: false, problem: "not-a-label" };
+      lane = binFromLabel(t);
+      if (!lane) return { ok: false, problem: "unknown-bin" };
+      if (lane.container !== "stage") return { ok: false, problem: "not-a-lane", scanned: lane };
+    }
+    const lists = rfTargetLists(target).filter(p => rfAfterPick(p) === "stage");
+    const staged = [];
+    for (const p of lists) {
+      const l = stagePickList(p.id, lane ? lane.id : null);
+      if (l) { lane = l; staged.push(pickListTag(p)); }
+    }
+    return { ok: staged.length > 0, problem: staged.length ? null : "nothing", lane, staged };
   }
   /* What's left to pack, order by order. A line with nothing pulled has
      nothing to bag, so it doesn't wait on a tap. */
@@ -10299,7 +10825,7 @@ window.G = (function () {
         const pulled = res.pulls.reduce((n, x) => n + (Number(x.qty) || 0), 0);
         const key = pickKey(l);
         const card = rfCardFields(l, null);
-        // The stack may be gone by now; any copy of the printing has the picture.
+        // Any copy of the printing has the picture.
         if (!card.sealed) {
           const same = state.cards.find(c => c.set === l.set && normNum(c.collector) === normNum(l.collector) && (c.lang || "en") === (l.lang || "en") && c.finish === (l.finish || "nonfoil"));
           if (same) card.image = same.imageUrl || "";
@@ -10307,7 +10833,7 @@ window.G = (function () {
         return Object.assign(card, { key, pulled, short: Number(res.shortfall) || 0, bagged: sorted.has(key) || pulled === 0 });
       });
       return { pickListId: p.id, tag: pickListTag(p), inBatch: !!p.batchId, packed: !!p.packedAt, lines,
-        cancelled: pickOrderCancelled(p),
+        cancelled: pickOrderCancelled(p), tote: p.rfTote && pickHomeMode() === "containers" ? locName(p.rfTote) : "",
         cards: lines.reduce((n, l) => n + l.pulled, 0), short: lines.reduce((n, l) => n + l.short, 0) };
     });
   }
@@ -10324,19 +10850,20 @@ window.G = (function () {
      Views copy named fields only (no price, cost or value), like rfPickWalk.
      A stack's book is what's on the shelf + what's lent + what's in a tote, so
      a screen can show the rest of the book beside the bin ("2 in a tote,
-     pulled by sam", "1 lent"). Only the shelf copies can move: lent copies are
-     out and tote copies are in a picker's hands (owner, 2026-11-01). Copies set
+     "Picked for #1234", "1 lent"). Only the shelf copies can move: lent copies
+     are out (owner, 2026-11-01), and copies picked for a ticket move only with it
+     (#397). Copies set
      aside for a ticket but not yet pulled are on the shelf and move freely: the
      walk is worked out fresh from stock, so it sends the picker to the new bin. */
   // Does this bin have a sort method? Then "Where in the bin" has something to say (#536).
   const rfBinSorted = locationId => { const l = locById(locationId); return !!(l && l.sortMethod && locSortComparator(l.sortMethod)); };
   const rfPrintingKey = r => String(r.set || "").toLowerCase() + "|" + normNum(r.collector);
-  function rfStackView(r, totes) {
-    const t = totes.get(r.id) || { qty: 0, by: [] };
+  function rfStackView(r) {
     return Object.assign(rfCardFields(r, r), {
       id: r.id, locationId: r.locationId, bin: locName(r.locationId), printing: rfPrintingKey(r), sorted: rfBinSorted(r.locationId),
-      book: r.quantity, onShelf: shelfQty(r, totes), lent: lentQty(r),
-      inTote: t.qty, toteWords: t.qty ? toteHeld(t) : "",
+      book: r.quantity, onShelf: r.pickedFor ? 0 : shelfQty(r), lent: lentQty(r),
+      // In a container for a ticket (#397): "Picked for #1234".
+      picked: pickedOn(r),
       // On an open receipt (#388): it moves, but nobody can pick it yet.
       receiving: r.held ? ((receivingById(holdId(r.held)) || {}).receiptId || "an open receipt") : ""
     });
@@ -10381,12 +10908,11 @@ window.G = (function () {
   }
   function rfStack(recordId) {
     const r = state.cards.find(x => x.id === recordId);
-    return r ? rfStackView(r, totesByStack()) : null;
+    return r ? rfStackView(r) : null;
   }
   // Where one printing is: a row per stack (bin, condition, finish, language), in walk order.
   function rfCardWhere(printing) {
-    const totes = totesByStack();
-    const stacks = state.cards.filter(r => rfPrintingKey(r) === printing).map(r => rfStackView(r, totes)).sort(rfStackOrder);
+    const stacks = state.cards.filter(r => rfPrintingKey(r) === printing).map(r => rfStackView(r)).sort(rfStackOrder);
     const first = stacks[0] || null;
     return {
       found: !!first, name: first ? first.name : "", set: first ? first.set : "", collector: first ? first.collector : "",
@@ -10422,12 +10948,11 @@ window.G = (function () {
     const hit = terms.length ? here.filter(r => { const h = rfHay(r, names); return terms.every(t => h.includes(t)); }) : here;
     const key = r => [String(r.name || ""), r.finish || "nonfoil", r.lang || "en", r.condition || ""];
     hit.sort((a, b) => { const x = key(a), y = key(b); for (let i = 0; i < 4; i++) { const c = x[i].localeCompare(y[i]); if (c) return c; } return 0; });
-    const totes = totesByStack();
     const st = locStats(locationId);
     return { id: loc.id, name: loc.name, cap: st.cap, free: st.free, cards: st.cards,
       stackCount: here.length, matching: hit.length, more: hit.length > RF_BIN_MAX,
       sealed: sealedStacksInLocation(locationId).reduce((n, r) => n + r.quantity, 0),
-      stacks: hit.slice(0, RF_BIN_MAX).map(r => rfStackView(r, totes)) };
+      stacks: hit.slice(0, RF_BIN_MAX).map(r => rfStackView(r)) };
   }
   /* Can this many copies of the stack go to that bin? Refuses what can never
      move; a bin that's too full is only a warning (owner: the same as the desk,
@@ -10435,9 +10960,10 @@ window.G = (function () {
   function rfMoveCheck(recordId, toId, qty) {
     const rec = state.cards.find(x => x.id === recordId);
     if (!rec) return { ok: false, problem: "gone", movable: 0 };
-    const movable = shelfQty(rec, totesByStack());
+    // Copies picked for a ticket move only with it: Stage, Reverse or Ship (#397).
+    const movable = rec.pickedFor ? 0 : shelfQty(rec);
     const dest = locById(toId);
-    if (!dest) return { ok: false, problem: "no-bin", movable };
+    if (!dest || dest.container) return { ok: false, problem: "no-bin", movable };
     if (dest.id === rec.locationId) return { ok: false, problem: "same-bin", movable };
     const n = Math.floor(Number(qty) || 0);
     if (n < 1 || n > movable) return { ok: false, problem: "too-many", movable };
@@ -10613,7 +11139,7 @@ window.G = (function () {
     if (!receivingById(line.receivingId)) return { ok: false, problem: "closed" };
     if (!line.byId || line.byId !== meId()) return { ok: false, problem: "not-yours" };
     const rec = lineStack(line);
-    if (!rec || shelfQty(rec, line.kind === "sealed" ? null : totesByStack()) < line.qty) return { ok: false, problem: "put-away" };
+    if (!rec || shelfQty(rec) < line.qty) return { ok: false, problem: "put-away" };
     return { ok: true, problem: null, line, rec };
   }
   function rfUndoLine(lineId) {
@@ -10855,7 +11381,8 @@ window.G = (function () {
     try { entries = (await queryAudit({ action: "pick", q: p.id, limit: 400, total: false })).entries; } catch (e) { return out; }
     const sums = new Map();
     for (const e of entries) {
-      if (e.note !== "Picked for " + p.id || e.cost == null || !(e.qty < 0)) continue;
+      // The cost leaves the book when the order ships (#397: "Shipped <id>"), or did at pick (older tickets).
+      if ((e.note !== "Picked for " + p.id && e.note !== "Shipped " + p.id) || e.cost == null || !(e.qty < 0)) continue;
       const k = costKeyOf(e);
       const s = sums.get(k) || { cost: 0, qty: 0 };
       s.cost += -e.cost; s.qty += -e.qty;
@@ -11035,21 +11562,24 @@ window.G = (function () {
     for (const r of state.sealed) {
       if (r.tcgplayerProductId !== productId || r.locationId === exceptId || !(r.quantity > 0)) continue;
       const l = locById(r.locationId);
-      if (!l || l.staging) continue;
+      if (!l || l.staging || l.container) continue;
       at.set(l.id, (at.get(l.id) || 0) + r.quantity);
     }
     const best = [...at.entries()].sort((a, b) => b[1] - a[1] || walkCompare(a[0], b[0]))[0];
     return best ? best[0] : null;
   }
-  // Trays with anything in them, the desk's too: the put-away job's list.
+  /* Trays with anything in them, the desk's too: the put-away job's list. A pick
+     container or staging lane is on it only for copies a cancelled order released
+     there (#397, owner: each card is put away from the PICK, tote or staging spot);
+     copies still picked for a ticket never are. */
+  const putAwayable = r => (r.pickedFor ? false : !isContainerId(r.locationId) || !!r.putAway);
   function rfPutawayTrays() {
-    const totes = totesByStack();
     const by = new Map();
     const add = (id, n, held) => { const t = by.get(id) || { items: 0, held: 0 }; t.items += n; if (held) t.held += n; by.set(id, t); };
-    for (const r of state.cards) { const n = shelfQty(r, totes); if (n > 0) add(r.locationId, n, !!r.held); }
-    for (const r of state.sealed) if (r.quantity > 0) add(r.locationId, r.quantity, !!r.held);
-    return state.locations.filter(l => l.staging && by.has(l.id)).sort((a, b) => walkCompare(a.id, b.id))
-      .map(l => Object.assign({ id: l.id, name: l.name }, by.get(l.id)));
+    for (const r of state.cards) { const n = putAwayable(r) ? shelfQty(r) : 0; if (n > 0) add(r.locationId, n, !!r.held); }
+    for (const r of state.sealed) if (r.quantity > 0 && putAwayable(r)) add(r.locationId, r.quantity, !!r.held);
+    return state.locations.filter(l => (l.staging || (l.container && l.container !== "cart")) && by.has(l.id)).sort((a, b) => walkCompare(a.id, b.id))
+      .map(l => Object.assign({ id: l.id, name: l.name, container: !!l.container }, by.get(l.id)));
   }
   /* Every stop in one tray: a stack, the bin the Putaway rules suggest (cards)
      or where that product already sits (sealed, which has no rules), and how
@@ -11059,22 +11589,21 @@ window.G = (function () {
   function rfPutawayStops(trayId) {
     const tray = locById(trayId);
     if (!tray) return null;
-    const totes = totesByStack();
     const stops = [];
     const plan = binPlan(trayId);
     for (const line of plan.lines) {
       const r = line.record;
-      const movable = shelfQty(r, totes);
+      const movable = putAwayable(r) ? shelfQty(r) : 0;
       if (!(movable > 0)) continue;
       const pick = line.picks.find(p => p.locationId !== trayId) || null;
-      stops.push(Object.assign(rfStackView(r, totes), {
+      stops.push(Object.assign(rfStackView(r), {
         kind: "card", held: !!r.held, toId: pick ? pick.locationId : null, toName: pick ? pick.name : "",
         toSorted: !!pick && rfBinSorted(pick.locationId),
         take: pick ? Math.min(pick.take, movable) : movable, movable
       }));
     }
     for (const r of state.sealed) {
-      if (r.locationId !== trayId || !(r.quantity > 0)) continue;
+      if (r.locationId !== trayId || !(r.quantity > 0) || !putAwayable(r)) continue;
       const home = rfSealedHome(r.tcgplayerProductId, trayId);
       stops.push(Object.assign(rfCardFields(Object.assign({ kind: "sealed" }, r), null), {
         id: r.id, locationId: r.locationId, bin: tray.name, kind: "sealed", held: !!r.held,
@@ -11117,18 +11646,25 @@ window.G = (function () {
     };
   }
   // Part of a sealed row to another bin: the cost slice and the hold go with it.
-  function moveSealedCopies(rec, destId, n, why) {
-    if (n >= rec.quantity) { moveSealedLocation(rec.id, destId); return; }
+  function moveSealedCopies(rec, destId, n, why, marks) {
+    if (n >= rec.quantity) {
+      if (marks) { dropPickMarks(rec); Object.assign(rec, marks); }
+      moveSealedLocation(rec.id, destId);
+      return;
+    }
     const costEach = Number(rec.costQty) > 0 ? (Number(rec.costTotal) || 0) / rec.costQty : null;
     const costCopies = Math.min(n, Number(rec.costQty) || 0);
     removeCost(rec, costCopies);
     const from = locName(rec.locationId);
     rec.quantity -= n;
     if (rec.listedQty > rec.quantity) rec.listedQty = rec.quantity;
-    const destKey = sealedKey({ tcgplayerProductId: rec.tcgplayerProductId, locationId: destId, held: rec.held });
+    const carry = marks || marksInto(rec, destId);
+    const destKey = sealedKey(Object.assign({ tcgplayerProductId: rec.tcgplayerProductId, locationId: destId, held: rec.held }, carry));
     let dest = state.sealed.find(x => x !== rec && sealedKey(x) === destKey);
     if (!dest) {
       dest = Object.assign({}, rec, { id: uid(), locationId: destId, quantity: 0, listedQty: 0, costQty: 0, costTotal: 0, avgCost: null });
+      dropPickMarks(dest);
+      Object.assign(dest, carry);
       state.sealed.push(dest);
     }
     dest.quantity += n;
@@ -11189,13 +11725,11 @@ window.G = (function () {
   }
   function rfCountStacks(locationId, kind) {
     const sealed = countKind(kind) === "sealed";
-    const totes = totesByStack();
-    return (sealed ? sealedStacksInLocation(locationId) : stacksInLocation(locationId)).filter(r => shelfQty(r, totes) > 0)
-      .map(r => ({ r, sig: String(shelfQty(r, totes)) }));
+    return (sealed ? sealedStacksInLocation(locationId) : stacksInLocation(locationId)).filter(r => shelfQty(r) > 0)
+      .map(r => ({ r, sig: String(shelfQty(r)) }));
   }
   /* The stacks to walk in one bin, blind: the item only. `sig` is an opaque tag
-     that changes only when the shelf count does (a picker's Finish moves the book
-     and the tote together and leaves it alone), so the post can tell a stack moved
+     that changes only when the shelf count does, so the post can tell a stack moved
      under a count in progress and the page re-asks just that one. */
   function rfCountBin(locationId, kind) {
     const loc = locById(locationId);
@@ -11209,7 +11743,7 @@ window.G = (function () {
   // Does this count agree with the book? Only yes or no: the number stays on the desk's side.
   function rfCountMatches(kind, recordId, counted) {
     const rec = (countKind(kind) === "sealed" ? state.sealed : state.cards).find(x => x.id === recordId);
-    return !!rec && shelfQty(rec, totesByStack()) === Math.max(0, parseInt(counted, 10) || 0);
+    return !!rec && shelfQty(rec) === Math.max(0, parseInt(counted, 10) || 0);
   }
   /* Post the finished count: o = { locationId, kind, counts: [{ recordId, sig, counted }],
      found: cards [{ set, collector, lang, finish, condition, qty }] or sealed
@@ -12014,7 +12548,7 @@ window.G = (function () {
     ruleFieldValue, typeParts, normColors, COLOR_LETTERS,
     suggestLocation, putawayPlan, ruleBreakers, stacksMatchingRule, pruneBlankConditions, whatBelongsHere, consolidatePlan, consolidateTarget, candidates, allocatePutaway, binPlan,
     applyPutawayLines, stagingBins, putawaySources, putawayLocationCount,
-    stacksInLocation, totesByStack, shelfQty, toteWords, pickHolders, pickShortTote, catchUp, stampOwnSave, pickCycleCountBin, cycleSampleProgress, sampleBinStacks, matchStackInBin, applyCycleCountAdjustments,
+    stacksInLocation, shelfQty, pickedOn, pickShortTote, catchUp, stampOwnSave, pickCycleCountBin, cycleSampleProgress, sampleBinStacks, matchStackInBin, applyCycleCountAdjustments,
     sameCardName, nameCountAt, oracleKey, putawayIndex, fitPutawayMoves, applySuggestedMoves,
 
     // listing engine
@@ -12060,7 +12594,7 @@ window.G = (function () {
     manapoolUrl, manapoolSearchUrl, manapoolPasteText, MANAPOOL_ADD_DECK, slugify,
     gotDeckPlan, addGotDeck, normalizeDeck, saveBuiltDeck, mergeDeckLines, deckByLocation, deleteDeck, deckEntries, deckMissing, isDeckBox,
     pickLists, newPickList, nextPickListId, addToPickList, currentManualPickList,
-    completePickList, markPickListShipped, markPickListPacked,
+    completePickList, markPickListShipped, markPickListPacked, fileStack,
     isManapoolOrderTicket, orderNeedsTracking, pickNeedsTracking, manapoolShipFailed, pushShippedToManapool,
     manapoolProcessingFailed, pushProcessingToManapool, mpSkippedWord,
     COUNTER_SOURCES, isCounterSale, PAY_METHODS, PAY_METHOD_NAMES, ORDER_SOURCE_NAMES, counterSaleName, counterOrderWord, counterContact, counterFree, counterFindCards,
@@ -12078,6 +12612,9 @@ window.G = (function () {
     rfPutawayCheck, rfPutaway, moveSealedCopies,
     rfCountTasks, rfCountNext, rfCountBin, rfCountMatches, rfCountPost,
     pickListTag, pickListInHand, rfPickQueue, rfCanWork, rfPickerOf, rfPackedHere, rfNeedsStart, rfStartWork, rfCanRelease, rfRelease, rfTakeOver, rfPickWalk, rfConfirmPull, rfReversePull, rfPutBack, rfShortPick, rfFinishPicking, rfPackView, rfPackOrder, setUndoOff,
+    // where picked cards live (#397)
+    pickHomeMode, stageOn, virtualHome, isContainer, containerKindWord, cartTotes, stageLanes, pulledStacks, toteBusy, rfHomeFor, rfNeedsTote,
+    rfAssignContainer, rfAfterPick, stagePickList, rfStageWork, makeContainers, pickedNotShipped, shippedOnManapool,
     setPickLinePicked, setPickLinesPicked, pickLinePicked, pickLineKeys, clearPickLineTicks, pickLinesUsingRecord, pickLineProgress, pickLinesProgress,
     pickBatchLists, createPickBatch, pickBatchBlockers, dissolvePickBatch, setPickBatchSorted, pickBatchSortProgress, pickBatchSheet, pickLineOrder,
     pickBatchAssignee, assignPickBatch, reassignPickBatch, pickBatchInHand, pickBatchIsOpen, pickBatchIsNamed, canWorkPickBatch, canWorkPickList, canReassignPickBatch, tidyPickBatches,

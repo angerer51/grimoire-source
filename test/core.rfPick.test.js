@@ -66,15 +66,21 @@ test("a single ticket walks bin by bin in name order, then finishes through the 
   same(walkAll(G, t), [{ bin: "A-1", name: "Alpha", qty: 1 }, { bin: "B-2", name: "Beta", qty: 2 }]);
   // Ticks are the desk's ticks: its progress line agrees.
   same(G.pickLineProgress(p), { done: 2, total: 2 });
-  // Nothing has left stock yet, same as ticking on the desk.
-  assert.equal(onHand(G, "a"), 3);
+  // Picked moved the copies off the bins into PICK (#397): each bin's book is its shelf.
+  assert.equal(onHand(G, "a"), 2);
+  assert.equal(onHand(G, "b"), 0);
+  const pick = G.virtualHome("pick");
+  assert.equal(onHand(G, pick.id), 3);
+  assert.ok(G.state.cards.filter(r => r.locationId === pick.id).every(r => r.pickedFor === p.id));
 
   const out = G.rfFinishPicking(t);
   assert.equal(out.pulled, 3);
   assert.equal(p.status, "picked");
-  assert.equal(onHand(G, "a"), 2);
-  assert.equal(onHand(G, "b"), 0);
+  assert.equal(onHand(G, pick.id), 3, "still on stock until it ships");
   assert.equal(G.rfPickWalk(t).stage, "pack");
+  assert.ok(G.markPickListShipped(p.id));
+  assert.equal(onHand(G, pick.id), 0, "shipping takes them off");
+  assert.equal(onHand(G, "a"), 2);
 });
 
 test("a batch walks one combined sheet, naming each order, and sorts back into orders", () => {
@@ -506,14 +512,14 @@ test("a short raising a bin already passed sends the picker back for the differe
   assert.equal(back.next.need, 2, "only the difference");
   assert.equal(back.cardsDone, 1, "one in hand, not three");
   assert.equal(G.rfFinishPicking(t).refused, true, "can't finish holding 1 of 3");
-  assert.equal(onHand(G, "a"), 5);
+  assert.equal(onHand(G, "a"), 4, "the one picked has left the bin");
 
   G.rfConfirmPull(t, back.next.id);
   const finish = G.rfPickWalk(t);
   assert.equal(finish.next, null);
   assert.equal(finish.cardsDone, 3);
   const res = G.rfFinishPicking(t);
-  assert.equal(res.pulled, 3, "what comes off stock");
+  assert.equal(res.pulled, 3, "what's in the container");
   assert.equal(onHand(G, "a"), 2);
   same(p.lines[0].pickedResult.pulls.map(x => [x.locationId, x.qty]), [["a", 3]]);
   assert.equal(p.lines[0].pickedResult.shortfall, 0);
@@ -531,11 +537,11 @@ test("sent back and the stock is really gone: the line goes short, and the book 
 
   // Back at A-1: the book says 4 still on the shelf, and only 1 is.
   const back = G.rfPickWalk(t).next;
-  assert.equal(back.shelfQty, 4, "the copy in hand has left the shelf");
+  assert.equal(back.shelfQty, 4, "the copy picked has left the bin");
   assert.equal(back.need, 2);
   const out = G.rfShortPick(t, back.id, 1);
-  assert.equal(out.onHand, 2, "the shelf's 1 and the 1 in hand");
-  assert.equal(onHand(G, "a"), 2, "the copy in hand stays on the book until Finish");
+  assert.equal(out.onHand, 1, "the bin's book is its shelf");
+  assert.equal(onHand(G, "a"), 1);
   assert.equal(out.sameBin, 1);
   assert.equal(out.short, 1);
   assert.equal(G.pickListIsShort(p), true);
@@ -544,6 +550,7 @@ test("sent back and the stock is really gone: the line goes short, and the book 
   const res = G.rfFinishPicking(t);
   assert.equal(res.pulled, 2);
   assert.equal(onHand(G, "a"), 0, "book and shelf both empty");
+  assert.equal(onHand(G, G.virtualHome("pick").id), 2, "the two picked");
   same(p.lines[0].pickedResult.pulls.map(x => [x.locationId, x.qty]), [["a", 2]]);
   assert.equal(p.lines[0].pickedResult.shortfall, 1);
   assert.equal(G.pickListIsShort(p), true);
@@ -1029,9 +1036,13 @@ test("no financial field reaches any RF view, at any stage", () => {
   noMoney("rfShortPick", out);
   walkAll(G, t);
   noMoney("rfFinishPicking", G.rfFinishPicking(t));
-  assert.ok(p.revenue != null || p.cogs != null, "completion really did record money on the ticket");
   noMoney("rfPackView", G.rfPackView(t));
   noMoney("rfPickWalk after", G.rfPickWalk(t));
+
+  noMoney("rfBinView of PICK", G.rfBinView(G.virtualHome("pick").id));
+  G.markPickListShipped(p.id);
+  assert.ok(p.revenue != null || p.cogs != null, "shipping really did record money on the ticket");
+  noMoney("rfPickWalk shipped", G.rfPickWalk(t));
 });
 
 test("the RF page scripts never read a financial field off anything", () => {
@@ -1079,9 +1090,9 @@ test("a printed bin label decodes back to that bin, through the vendored QR read
   assert.ok(size <= 29, "small enough to scan off a 1 inch label");
 });
 
-/* ---------- Count and chase vs the tote (#395): book = shelf + tote ---------- */
-const stackAt = (G, loc) => G.state.cards.find(r => r.locationId === loc);
-// A ticket for `qty`, its picker holding them all.
+/* ---------- Where picked cards go (#397): Picked moves them off the bin ---------- */
+const stackAt = (G, loc) => G.state.cards.find(r => r.locationId === loc && !r.pickedFor);
+// A ticket for `qty`, its picker having picked them all.
 function pulled(G, qty) {
   const p = ticket(G, [{ qty }]);
   const t = { kind: "ticket", id: p.id };
@@ -1090,264 +1101,422 @@ function pulled(G, qty) {
   return { p, t };
 }
 const countRow = (G, loc, counted) => ({ recordId: stackAt(G, loc).id, countedQty: counted });
+const pickId = G => G.virtualHome("pick").id;
 
-test("the issue's count: book 5, tote 2, shelf 3. Counting 3 leaves the book at 5, and Finish leaves 3", async () => {
+test("the old tote count: book 5, 2 picked. The bin's book is 3, a count of 3 matches, and PICK holds 2", async () => {
   const G = setup();
   stock(G, "a", 5);
   const { p, t } = pulled(G, 2);
+  assert.equal(onHand(G, "a"), 3, "the bin's book is its shelf");
+  assert.equal(onHand(G, pickId(G)), 2);
   const out = await G.applyCycleCountAdjustments("a", [countRow(G, "a", 3)]);
-  assert.equal(out.adjusted, 0, "shelf and tote add up to the book: nothing to adjust");
-  assert.equal(onHand(G, "a"), 5);
+  assert.equal(out.adjusted, 0);
   same(G.rfPickWalk(t).putBack, [], "nobody's told to put anything back");
   assert.equal(G.rfFinishPicking(t).pulled, 2);
   assert.equal(p.status, "picked");
-  assert.equal(onHand(G, "a"), 3, "the book matches the shelf");
+  assert.equal(onHand(G, "a"), 3);
+  assert.equal(onHand(G, pickId(G)), 2, "on stock until it ships");
 });
 
-test("a count that finds fewer on the shelf corrects the shelf only: the tote still comes off at Finish", async () => {
+test("a count that finds fewer corrects the bin only: the picked copies are in PICK", async () => {
   const G = setup();
   stock(G, "a", 5);
-  const { t } = pulled(G, 2);
+  pulled(G, 2);
   const out = await G.applyCycleCountAdjustments("a", [countRow(G, "a", 1)]);
   assert.equal(out.adjusted, 1);
-  assert.equal(onHand(G, "a"), 3, "1 on the shelf + 2 in the tote");
-  const log = await G.queryAudit({ limit: 50 });
-  const line = log.entries.find(e => e.note === "Cycle count adjustment");
-  assert.equal(line.qty, -2);
-  assert.equal(line.newQty, 3);
-  assert.equal(G.rfFinishPicking(t).pulled, 2);
   assert.equal(onHand(G, "a"), 1);
+  assert.equal(onHand(G, pickId(G)), 2);
 });
 
-test("a shelf found empty with everything in a tote keeps the stack, and Finish empties it", async () => {
-  const G = setup();
-  stock(G, "a", 2);
-  const { t } = pulled(G, 2);
-  assert.equal(G.shelfQty(stackAt(G, "a"), G.totesByStack()), 0);
-  await G.applyCycleCountAdjustments("a", [countRow(G, "a", 0)]);
-  assert.equal(onHand(G, "a"), 2, "not removed: the copies are in the tote");
-  same(G.rfPickWalk(t).putBack, []);
-  assert.equal(G.rfFinishPicking(t).pulled, 2);
-  assert.equal(onHand(G, "a"), 0);
-});
-
-test("a count closes the bin's Bins to count entry with copies in a tote, whether it matches or not", async () => {
-  for (const counted of [3, 1]) {
-    const G = setup();
-    stock(G, "a", 5);
-    pulled(G, 2);
-    G.requestBinCount("a", "Short pick on P1", "cards");
-    same(G.binsToCount().map(b => b.id), ["a"]);
-    await G.applyCycleCountAdjustments("a", [countRow(G, "a", counted)]);
-    same(G.binsToCount(), [], "counted " + counted);
-    assert.ok(G.state.locations.find(l => l.id === "a").lastCycleCountAt);
-  }
-});
-
-test("a short with copies in hand, then the count it asks for: the entry closes and the book stays right", async () => {
-  const G = setup();
-  stock(G, "a", 5);
-  const p = ticket(G, [{ qty: 3 }]);
-  const t = { kind: "ticket", id: p.id };
-  G.rfStartWork(t, SAM);
-  const row = G.rfPickWalk(t).next;
-  G.rfConfirmPull(t, row.id);
-  const held = G.rfPickWalk(t).rows[0];
-  assert.equal(held.held, 3);
-  assert.equal(held.shelfQty, 2);
-  const out = G.rfShortPick(t, row.id, 0);
-  assert.equal(out.onHand, 3, "what's found plus what's in hand");
-  assert.equal(onHand(G, "a"), 3);
-  same(G.binsToCount().map(b => b.id), ["a"]);
-  // The counter finds the empty shelf the short said.
-  const shelf = G.shelfQty(stackAt(G, "a"), G.totesByStack());
-  assert.equal(shelf, 0);
-  await G.applyCycleCountAdjustments("a", [countRow(G, "a", shelf)]);
-  same(G.binsToCount(), []);
-  assert.equal(onHand(G, "a"), 3);
-  G.rfFinishPicking(t);
-  assert.equal(onHand(G, "a"), 0);
-});
-
-test("sealed counts by the same rule", () => {
-  const G = setup();
-  G.addSealedCopies({ tcgplayerProductId: "77", name: "Box", setCode: "tst", locationId: "a", qty: 5, price: 10, note: "" });
-  const rec = G.state.sealed[0];
-  const p = ticket(G, []);
-  p.rfPulls = [{ key: "k", recordId: rec.id, locationId: "a", name: "Box", qty: 2, by: "sam" }];
-  G.requestBinCount("a", "Short", "sealed");
-  assert.equal(G.shelfQty(rec, G.totesByStack()), 3);
-  assert.equal(G.applySealedCycleCountAdjustments("a", [{ recordId: rec.id, countedQty: 3 }]).adjusted, 0, "matches");
-  assert.equal(rec.quantity, 5);
-  assert.equal(G.applySealedCycleCountAdjustments("a", [{ recordId: rec.id, countedQty: 1 }]).adjusted, 1);
-  assert.equal(rec.quantity, 3);
-  same(G.binsToCount(), []);
-});
-
-test("lent copies and copies in a tote both stay on the book through a count", async () => {
+test("lent copies stay on the book through a count, and picked ones are simply elsewhere", async () => {
   const G = setup();
   stock(G, "a", 6);
   const rec = stackAt(G, "a");
   rec.loans = [{ id: "l1", qty: 1, to: "Sam", at: "2026-10-01" }];
   pulled(G, 2);
-  assert.equal(G.shelfQty(rec, G.totesByStack()), 3);
+  assert.equal(G.shelfQty(stackAt(G, "a")), 3);
   await G.applyCycleCountAdjustments("a", [countRow(G, "a", 2)]);
-  assert.equal(onHand(G, "a"), 5, "2 on the shelf, 1 lent, 2 in a tote");
+  assert.equal(onHand(G, "a"), 3, "2 on the shelf, 1 lent");
 });
 
-test("the partial counts see the shelf too: Book to Floor's sample, Floor to Book's match", () => {
-  const G = setup();
-  stock(G, "a", 2);
-  stock(G, "a", 3, { name: "Beta", num: "2" });
-  const { p } = pulled(G, 2);
-  same(G.sampleBinStacks("a", 10).map(r => r.name), ["Beta"], "nothing on the shelf to find");
-  const card = { set: "tst", collector: "1", lang: "en", finish: "nonfoil" };
-  same(G.matchStackInBin("a", card), { status: "zero", inTote: 2 }, "the book says none on the shelf, and why");
-  p.rfPulls = [];
-  same(G.matchStackInBin("a", card), { status: "match", locationId: "a" });
-  assert.equal(G.sampleBinStacks("a", 10).length, 2);
-});
-
-test("the issue's chase: 0 found on another ticket keeps the tote's copies, nobody's told to put them back, and that order isn't short", () => {
+test("a chase of 0 on another ticket leaves the picked copies alone, and that order isn't short", () => {
   const G = setup();
   stock(G, "a", 5);
   const { p: holder, t } = pulled(G, 2);
   const other = ticket(G, [{ qty: 2 }]);
-  // The desk's sheet offers only what's on the shelf, then the chase of 0.
   same(G.allocatePickLine(other, other.lines[0]).pulls.map(x => x.take), [2]);
   G.chasePickAdjust(stackAt(G, "a").id, 0, "Chase pick while working " + other.id);
-  assert.equal(onHand(G, "a"), 2, "the 3 that weren't there go; the 2 in the tote stay");
-  assert.ok(stackAt(G, "a"), "the stack isn't removed");
-  // That ticket's line doesn't go to the empty shelf any more.
+  assert.equal(onHand(G, "a"), 0);
+  assert.equal(onHand(G, pickId(G)), 2, "the picked copies weren't in the bin to count");
   const again = G.allocatePickLine(other, other.lines[0]);
   same(again.pulls, []);
   assert.equal(again.shortfall, 2);
-  // The picker's walk is untouched.
   const w = G.rfPickWalk(t);
   same(w.putBack, []);
   same(w.shorts, []);
   assert.equal(w.next, null);
-  assert.ok(!holder.shortFlag);
   const done = G.rfFinishPicking(t);
   assert.equal(done.pulled, 2);
   assert.equal(done.short, 0);
   assert.equal(G.pickListIsShort(holder), false);
-  assert.equal(onHand(G, "a"), 0, "the shelf was empty, and now so is the book");
 });
 
-test("a chase reroutes the other ticket to the next bin, not to the copies in a tote", () => {
-  const G = setup();
-  stock(G, "a", 3);
-  stock(G, "b", 4);
-  const { t } = pulled(G, 2);
-  const other = ticket(G, [{ qty: 2 }]);
-  same(G.allocatePickLine(other, other.lines[0]).pulls.map(x => [x.locationId, x.take]), [["a", 1], ["b", 1]], "1 left on A's shelf");
-  G.chasePickAdjust(stackAt(G, "a").id, 0, "Chase");
-  assert.equal(onHand(G, "a"), 2);
-  same(G.allocatePickLine(other, other.lines[0]).pulls.map(x => [x.locationId, x.take]), [["b", 2]]);
-  same(G.rfPickWalk(t).putBack, []);
-  assert.equal(G.completePickList(other.id).shipped, 2, "the desk takes it from B");
-  assert.equal(onHand(G, "b"), 2);
-  assert.equal(onHand(G, "a"), 2, "the tote's copies are still on the book");
-  G.rfFinishPicking(t);
-  assert.equal(onHand(G, "a"), 0);
-});
-
-test("at equal priority a tote landing on a bin doesn't send a ticket already working there somewhere else", () => {
-  const G = setup([["d", "D-1", 0], ["e", "E-2", 0]]);
-  stock(G, "d", 5);
-  stock(G, "e", 4);
-  const other = ticket(G, [{ qty: 3 }]);
-  const where = () => G.allocatePickLine(other, other.lines[0]).pulls.map(x => [x.locationId, x.take]);
-  same(where(), [["d", 3]]);
-  const key = G.pickKey(other.lines[0]) + "@pull@d";
-  other.pickedKeys = [key];
-  pulled(G, 2);
-  same(where(), [["d", 3]], "D-1's shelf still has the 3");
-  // The batch sheet and completion stay together on it.
-  const one = ticket(G, [{ qty: 3 }]), two = ticket(G, [{ qty: 1 }]);
-  const batchId = G.createPickBatch([one.id, two.id], ME);
-  same(G.pickBatchSheet(batchId).rows.filter(r => r.kind === "pull").map(r => [r.locationId, r.qty]), [["d", 3], ["e", 1]]);
-  G.completePickList(one.id);
-  G.completePickList(two.id);
-  assert.equal(onHand(G, "d"), 2);
-  assert.equal(onHand(G, "e"), 3);
-  // With the shelf too low, it does move: those copies really aren't there.
-  same(where(), [["e", 3]]);
-});
-
-test("a line short because of another ticket's tote says so, and one really missing doesn't", () => {
+test("a line short because another ticket picked the copies says so, and one really missing doesn't", () => {
   const G = setup();
   stock(G, "a", 2);
-  pulled(G, 2);
+  const { p } = pulled(G, 2);
   const other = ticket(G, [{ qty: 2 }]);
   assert.equal(G.allocatePickLine(other, other.lines[0]).shortfall, 2);
-  assert.equal(G.pickShortTote(other, other.lines[0]), "2 in a tote, pulled by sam");
+  assert.equal(G.pickShortTote(other, other.lines[0]), "2 picked for " + G.pickListTag(p));
+  assert.equal(G.pickShortTote(p, p.lines[0]), "", "its own copies aren't why it's short");
   const none = ticket(G, [{ qty: 1, set: "tst", collector: "9", name: "Nothing" }]);
   assert.equal(G.pickShortTote(none, none.lines[0]), "");
 });
 
-test("a ticket's own tote, or its batch's, isn't why it's short", () => {
-  const G = setup();
-  stock(G, "a", 1);
-  const { p } = pulled(G, 1);
-  p.lines[0].qty = 3;
-  assert.equal(G.pickShortTote(p, p.lines[0]), "");
-  same(G.pickHolders(p).map(x => x.id), [p.id]);
-  same(G.pickHolders(null), []);
-});
-
-test("the desk's batch sheet and completion leave another ticket's tote alone too", () => {
-  const G = setup();
-  stock(G, "a", 3);
-  const { t } = pulled(G, 2);
-  const one = ticket(G, [{ qty: 1 }]), two = ticket(G, [{ qty: 1 }]);
-  const batchId = G.createPickBatch([one.id, two.id], ME);
-  const sheet = G.pickBatchSheet(batchId);
-  same(sheet.rows.filter(r => r.kind === "pull").map(r => r.qty), [1]);
-  same(sheet.rows.filter(r => r.kind === "short").map(r => r.qty), [1]);
-  assert.equal(G.completePickList(one.id).shipped, 1);
-  assert.equal(G.completePickList(two.id).shortLines, 1);
-  assert.equal(onHand(G, "a"), 2);
-  same(G.rfPickWalk(t).putBack, []);
-  assert.equal(G.rfFinishPicking(t).pulled, 2);
-  assert.equal(onHand(G, "a"), 0);
-});
-
-test("the ticket holding the tote still allocates its own copies: the lock is what stops the desk, not the allocation", () => {
+test("the ticket holding picked copies allocates them as its own, so the desk's sheet agrees with the walk", () => {
   const G = setup();
   stock(G, "a", 2);
   const { p } = pulled(G, 2);
-  same(G.allocatePickLine(p, p.lines[0]).pulls.map(x => x.take), [2]);
+  same(G.allocatePickLine(p, p.lines[0]).pulls.map(x => [x.locationId, x.take]), [["a", 2]]);
   assert.equal(G.allocatePickLine(p, p.lines[0]).shortfall, 0);
   assert.equal(G.pickListInHand(p).cards, 2);
 });
 
-test("a chase of a stack with nothing in a tote works as it always did", () => {
+test("picked copies aren't free to sell, list or move, and Find says whose they are", () => {
   const G = setup();
   stock(G, "a", 3);
-  G.chasePickAdjust(stackAt(G, "a").id, 1, "Chase");
+  const { p } = pulled(G, 2);
+  const inPick = G.state.cards.find(r => r.pickedFor === p.id);
+  assert.equal(G.availableQty(inPick), 0);
+  assert.match(G.pickedOn(inPick), /^Picked for #10[0-9]/);
+  assert.equal(G.rfMoveCheck(inPick.id, "b", 1).movable, 0);
+  assert.equal(G.rfMoveCheck(stackAt(G, "a").id, pickId(G), 1).problem, "no-bin", "a container is never a move target");
+  const view = G.rfBinView(pickId(G));
+  assert.equal(view.stacks[0].onShelf, 0);
+  assert.equal(view.stacks[0].picked, G.pickedOn(inPick));
+});
+
+test("a container is never a putaway target or a pick source", () => {
+  const G = setup();
+  stock(G, "a", 1);
+  const pick = G.virtualHome("pick");
+  pick.sellFrom = true;
+  const [tote] = G.makeContainers("tote", { prefix: "TOTE", count: 1 });
+  stock(G, tote.id, 4);
+  const p = ticket(G, [{ qty: 3 }]);
+  same(G.allocatePickLine(p, p.lines[0]).pulls.map(x => x.locationId), ["a"], "only the bin");
+});
+
+test("Reverse takes the copies out of the container back to the bin", async () => {
+  const G = setup();
+  stock(G, "a", 3);
+  const p = ticket(G, [{ qty: 2 }]);
+  const t = { kind: "ticket", id: p.id };
+  const row = G.rfPickWalk(t).next;
+  G.rfConfirmPull(t, row.id);
   assert.equal(onHand(G, "a"), 1);
-  G.chasePickAdjust(stackAt(G, "a").id, 0, "Chase");
-  assert.equal(stackAt(G, "a"), undefined, "found none: gone (#73)");
+  G.rfReversePull(t, row.id);
+  assert.equal(onHand(G, "a"), 3);
+  assert.equal(onHand(G, pickId(G)), 0);
+  assert.ok(!G.state.cards.some(r => r.pickedFor), "no mark left behind");
+  same(G.state.cards.map(r => [r.locationId, r.quantity]), [["a", 3]], "one stack again");
 });
 
-test("the count screens' words: the number, who pulled them, and not to count them", () => {
+test("ticks made at the desk before the floor started are moved into PICK at Start", () => {
   const G = setup();
-  stock(G, "a", 5);
-  pulled(G, 2);
-  const t = G.totesByStack().get(stackAt(G, "a").id);
-  same(t, { qty: 2, by: ["sam"] });
-  assert.equal(G.toteWords(t), "2 in a tote, pulled by sam. Don't count those.");
-  assert.equal(G.toteWords({ qty: 1, by: ["sam", "lee"] }), "1 in a tote, pulled by sam and lee. Don't count it.");
-  assert.equal(G.toteWords(undefined), "");
+  stock(G, "a", 2);
+  const p = ticket(G, [{ qty: 2 }]);
+  G.setPickLinePicked(p.id, G.pickKey(p.lines[0]), true);
+  G.rfStartWork({ kind: "ticket", id: p.id }, SAM);
+  assert.equal(onHand(G, "a"), 0);
+  assert.equal(onHand(G, pickId(G)), 2);
+  same(p.rfPulls.map(h => [h.locationId, h.qty, h.toId]), [["a", 2, pickId(G)]]);
 });
 
-test("a finished ticket holds no tote", () => {
+/* ---------- Numbered containers: totes and carts ---------- */
+function useContainers(G) {
+  G.state.settings.pickHome = "containers";
+  const totes = G.makeContainers("tote", { prefix: "TOTE", count: 2 });
+  const cart = G.makeContainers("cart", { name: "CART", count: 3 });
+  return { totes, cart: cart[0], cartTotes: cart.slice(1) };
+}
+
+test("Settings makes totes, a cart of totes, and lanes, numbered after what's there", () => {
   const G = setup();
-  stock(G, "a", 5);
-  const { t } = pulled(G, 2);
-  assert.equal(G.totesByStack().size, 1);
+  same(G.makeContainers("tote", { prefix: "TOTE", count: 2 }).map(l => [l.name, l.container]), [["TOTE-01", "pick"], ["TOTE-02", "pick"]]);
+  same(G.makeContainers("tote", { prefix: "TOTE", count: 1 }).map(l => l.name), ["TOTE-03"]);
+  const cart = G.makeContainers("cart", { name: "CART A", count: 2 });
+  same(cart.map(l => [l.name, l.container]), [["CART A", "cart"], ["CART A-1", "pick"], ["CART A-2", "pick"]]);
+  same(G.cartTotes(cart[0].id).map(l => l.name), ["CART A-1", "CART A-2"]);
+  same(G.makeContainers("cart", { name: "cart a", count: 2 }), [], "a name that's taken");
+  same(G.makeContainers("lane", { prefix: "LANE", count: 2 }).map(l => [l.name, l.container]), [["LANE-01", "stage"], ["LANE-02", "stage"]]);
+  assert.equal(G.containerKindWord(cart[1]), "tote");
+  assert.equal(G.containerKindWord(G.virtualHome("pick")), "pick area");
+  assert.equal(G.containerKindWord(G.locById("a")), "");
+});
+
+test("with numbered containers a ticket can't start until a tote is scanned, and then picks go into it", () => {
+  const G = setup();
+  const { totes } = useContainers(G);
+  stock(G, "a", 3);
+  const p = ticket(G, [{ qty: 2 }]);
+  const t = { kind: "ticket", id: p.id };
+  assert.equal(G.rfNeedsTote(t), true);
+  assert.equal(G.rfStartWork(t, SAM), false);
+  assert.equal(G.rfAssignContainer(t, "TOTE-01").problem, "not-a-label", "typed names aren't scans");
+  assert.equal(G.rfAssignContainer(t, G.binLabelText(G.locById("a"))).problem, "not-a-tote");
+  const out = G.rfAssignContainer(t, G.binLabelText(totes[0]));
+  assert.equal(out.ok, true);
+  same(out.assigned, [{ tag: G.pickListTag(p), tote: "TOTE-01" }]);
+  assert.equal(G.rfStartWork(t, SAM), true);
+  const w = G.rfPickWalk(t);
+  assert.equal(w.next.orders[0].tote, "TOTE-01");
+  G.rfConfirmPull(t, w.next.id);
+  assert.equal(onHand(G, totes[0].id), 2);
+  // Taken until it's staged or shipped.
+  const q = ticket(G, [{ qty: 1 }]);
+  const out2 = G.rfAssignContainer({ kind: "ticket", id: q.id }, G.binLabelText(totes[0]));
+  same([out2.ok, out2.problem, out2.busy], [false, "busy", G.pickListTag(p)]);
   G.rfFinishPicking(t);
-  assert.equal(G.totesByStack().size, 0);
+  assert.equal(G.toteBusy(totes[0].id), G.pickListTag(p), "picked and not shipped: still holds it");
+  G.markPickListShipped(p.id);
+  assert.equal(G.toteBusy(totes[0].id), "");
+  assert.equal(onHand(G, totes[0].id), 0);
+});
+
+test("a cart gives each ticket of a batch its own tote, and each pick says which", () => {
+  const G = setup();
+  const { cart, cartTotes } = useContainers(G);
+  stock(G, "a", 5);
+  const p1 = ticket(G, [{ qty: 1 }], { orderLabel: "#101" });
+  const p2 = ticket(G, [{ qty: 2 }], { orderLabel: "#102" });
+  const t = { kind: "batch", id: G.createPickBatch([p1.id, p2.id], SAM) };
+  const out = G.rfAssignContainer(t, G.binLabelText(cart));
+  assert.equal(out.ok, true);
+  same(out.assigned.map(a => a.tote).sort(), ["CART-1", "CART-2"]);
+  G.rfStartWork(t, SAM);
+  const w = G.rfPickWalk(t);
+  same(w.next.orders.map(o => [o.tag, o.tote]).sort(), [["#101", G.locName(p1.rfTote)], ["#102", G.locName(p2.rfTote)]]);
+  G.rfConfirmPull(t, w.next.id);
+  assert.equal(onHand(G, p1.rfTote), 1);
+  assert.equal(onHand(G, p2.rfTote), 2);
+  // Three orders don't fit the two totes left.
+  const more = [1, 2, 3].map(() => ticket(G, [{ qty: 1 }]));
+  const b2 = { kind: "batch", id: G.createPickBatch(more.map(x => x.id), SAM) };
+  same(G.rfAssignContainer(b2, G.binLabelText(cart)).problem, "cart-full");
+  assert.equal(cartTotes.length, 3);
+});
+
+test("release keeps the copies in the container, and whoever takes over picks into the same one", () => {
+  const G = setup();
+  const { totes } = useContainers(G);
+  stock(G, "a", 2);
+  stock(G, "b", 1, { name: "Beta", num: "2" });
+  const p = ticket(G, [{ qty: 2 }, { name: "Beta", collector: "2", qty: 1 }]);
+  const t = { kind: "ticket", id: p.id };
+  G.rfAssignContainer(t, G.binLabelText(totes[1]));
+  G.rfStartWork(t, SAM);
+  G.rfConfirmPull(t, G.rfPickWalk(t).next.id);
+  G.rfRelease(t, SAM);
+  assert.equal(onHand(G, totes[1].id), 2, "still in the tote");
+  assert.equal(G.rfNeedsTote(t), false, "the ticket remembers its tote");
+  assert.equal(G.rfStartWork(t, LEE), true);
+  G.rfConfirmPull(t, G.rfPickWalk(t).next.id);
+  assert.equal(onHand(G, totes[1].id), 3);
+  assert.equal(G.rfFinishPicking(t).pulled, 3);
+});
+
+/* ---------- Stage ---------- */
+test("Stage on: the picker's last step moves the ticket's copies to a lane and frees the tote; several orders share a lane", () => {
+  const G = setup();
+  const { totes } = useContainers(G);
+  G.state.settings.stageOn = true;
+  const [lane] = G.makeContainers("lane", { prefix: "LANE", count: 1 });
+  stock(G, "a", 5);
+  const run = (tote, qty) => {
+    const p = ticket(G, [{ qty }]);
+    const t = { kind: "ticket", id: p.id };
+    G.rfAssignContainer(t, G.binLabelText(tote));
+    G.rfStartWork(t, SAM);
+    walkAll(G, t);
+    G.rfFinishPicking(t);
+    return { p, t };
+  };
+  const one = run(totes[0], 2);
+  assert.equal(G.rfPickWalk(one.t).stage, "stage");
+  assert.equal(G.rfAfterPick(one.p), "stage");
+  assert.equal(G.rfStageWork(one.t, G.binLabelText(totes[1])).problem, "not-a-lane");
+  const out = G.rfStageWork(one.t, G.binLabelText(lane));
+  same([out.ok, out.staged], [true, [G.pickListTag(one.p)]]);
+  assert.equal(onHand(G, totes[0].id), 0);
+  assert.equal(onHand(G, lane.id), 2);
+  assert.equal(G.toteBusy(totes[0].id), "", "the tote is free for the next pick");
+  assert.equal(G.rfAfterPick(one.p), null, "staged: the floor is done with it");
+  assert.equal(G.rfPickWalk(one.t).stage, "done");
+
+  const two = run(totes[0], 1);
+  G.rfStageWork(two.t, G.binLabelText(lane));
+  assert.equal(onHand(G, lane.id), 3, "both orders in one lane");
+  G.markPickListShipped(one.p.id);
+  assert.equal(onHand(G, lane.id), 1);
+  assert.ok(G.state.cards.filter(r => r.locationId === lane.id).every(r => r.pickedFor === two.p.id));
+  G.markPickListShipped(two.p.id);
+  assert.equal(onHand(G, lane.id), 0, "free when its last order ships");
+});
+
+test("Stage with PICK: the desk or the floor stages into STAGE, no scan", () => {
+  const G = setup();
+  G.state.settings.stageOn = true;
+  stock(G, "a", 2);
+  const p = ticket(G, [{ qty: 2 }]);
+  const t = { kind: "ticket", id: p.id };
+  walkAll(G, t);
+  G.rfFinishPicking(t);
+  const out = G.rfStageWork(t);
+  assert.equal(out.ok, true);
+  assert.equal(out.lane.name, "STAGE");
+  assert.equal(onHand(G, G.virtualHome("stage").id), 2);
+  // At the desk: a desk-picked ticket stages too.
+  stock(G, "b", 1);
+  const q = ticket(G, [{ qty: 1 }]);
+  G.completePickList(q.id);
+  assert.equal(onHand(G, pickId(G)), 1);
+  assert.ok(G.stagePickList(q.id));
+  assert.equal(onHand(G, G.virtualHome("stage").id), 3);
+  assert.equal(G.stagePickList(q.id), null, "only once");
+});
+
+/* ---------- Ship takes stock and books the sale ---------- */
+test("Ship takes the copies off stock and books the sale, with the cost of the copies that leave", async () => {
+  const G = setup();
+  stock(G, "a", 3);
+  const p = ticket(G, [{ qty: 2 }]);
+  const t = { kind: "ticket", id: p.id };
+  walkAll(G, t);
+  G.rfFinishPicking(t);
+  assert.equal(p.revenue == null || p.revenue === 0, true, "nothing sold at Finish");
+  assert.equal(G.saleDate(p), null, "not a sale until it ships");
+  assert.equal(onHand(G, pickId(G)), 2);
+  assert.ok(G.markPickListShipped(p.id));
+  assert.equal(onHand(G, pickId(G)), 0);
+  assert.equal(onHand(G, "a"), 1);
+  assert.equal(p.revenue, 19.98);
+  assert.equal(p.cogs, 3);
+  assert.equal(G.saleDate(p), p.shippedAt);
+  assert.equal(G.markPickListShipped(p.id), null, "only once");
+  const log = await G.queryAudit({ limit: 20 });
+  assert.ok(log.entries.some(e => e.action === "pick" && e.note === "Shipped " + p.id && e.qty === -2));
+});
+
+test("the desk's Complete moves a shipped order's cards into PICK; a counter sale still comes off at hand-over", () => {
+  const G = setup();
+  stock(G, "a", 3);
+  const p = ticket(G, [{ qty: 2 }]);
+  const out = G.completePickList(p.id);
+  assert.equal(out.shipped, 2);
+  assert.equal(p.status, "picked");
+  assert.equal(p.shipTakes, true);
+  assert.equal(onHand(G, "a"), 1);
+  assert.equal(onHand(G, pickId(G)), 2);
+  G.markPickListShipped(p.id);
+  assert.equal(onHand(G, pickId(G)), 0);
+});
+
+/* ---------- Cancel after pick: released onto the put-away list ---------- */
+test("cancelling a picked order leaves its cards where they are, released, each on the put-away list", () => {
+  const G = setup();
+  stock(G, "a", 3);
+  const p = ticket(G, [{ qty: 2 }]);
+  const t = { kind: "ticket", id: p.id };
+  G.locById("a").putaway = { enabled: true, rules: { op: "all", children: [] } };
+  walkAll(G, t);
+  G.rfFinishPicking(t);
+  const out = G.cancelPickedOrder(p.id, {});
+  assert.equal(out.ok, true);
+  assert.equal(out.putBack, 2);
+  same(out.where, ["PICK"]);
+  assert.ok(!G.pickLists().some(x => x.id === p.id), "the ticket goes");
+  assert.equal(onHand(G, pickId(G)), 2, "no book change");
+  const rec = G.state.cards.find(r => r.locationId === pickId(G));
+  assert.equal(rec.pickedFor, undefined);
+  assert.equal(rec.putAway, true);
+  assert.equal(G.availableQty(rec), 0, "not for sale until it's put away");
+  same(G.rfPutawayTrays().map(x => [x.name, x.items, x.container]), [["PICK", 2, true]]);
+  const stops = G.rfPutawayStops(pickId(G)).stops;
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0].toId, "a", "the putaway rules suggest its bin");
+});
+
+test("a picked and not shipped ticket goes on the to-do after a week; one Manapool shipped is flagged to confirm", async () => {
+  const G = freshCore({ fetch: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ orders: [], shipped: ["mp1"] }) }) });
+  G.state.locations.push(G.newLocation({ id: "a", name: "A-1", type: "Box", pickPriority: 5, sellFrom: true }));
+  stock(G, "a", 3);
+  const p = ticket(G, [{ qty: 1 }], { source: "manapool", orderId: "mp1" });
+  G.completePickList(p.id);
+  same(G.pickedNotShipped(), []);
+  same(G.pickedNotShipped(Date.now() + 8 * 86400000).map(x => x.id), [p.id]);
+  same(G.shippedOnManapool(), []);
+  assert.equal(await G.loadCancelledOrders(), true);
+  same(G.shippedOnManapool().map(x => x.id), [p.id], "flagged, not shipped");
+  assert.equal(p.status, "picked");
+  G.markPickListShipped(p.id);
+  same(G.shippedOnManapool(), []);
+});
+
+/* ---------- #397 review: filing a cancelled order's cards makes them stock again ---------- */
+function cancelledInPick(G) {
+  stock(G, "a", 3);
+  G.locById("a").putaway = { enabled: true, rules: { op: "all", children: [] } };
+  const p = ticket(G, [{ qty: 2 }]);
+  G.completePickList(p.id);
+  assert.equal(G.cancelPickedOrder(p.id, {}).ok, true);
+  return G.state.cards.find(r => r.locationId === pickId(G));
+}
+test("the desk's Putaway, From a bin: a cancelled order's cards filed into their bin are for sale again", () => {
+  const G = setup();
+  cancelledInPick(G);
+  const plan = G.binPlan(pickId(G));
+  assert.equal(plan.cards, 2, "PICK's released copies are on the list");
+  const out = G.applyPutawayLines(plan.lines, "Put away");
+  assert.equal(out.moved, 2);
+  const bin = G.state.cards.filter(r => r.locationId === "a");
+  assert.equal(bin.length, 1, "merged with the bin's own stack");
+  assert.equal(bin[0].quantity, 3);
+  assert.equal(bin[0].putAway, undefined, "the put-away mark goes");
+  assert.equal(G.availableQty(bin[0]), 3, "all for sale again");
+  assert.equal(onHand(G, pickId(G)), 0);
+});
+test("part of a released stack filed into a bin drops the mark too; Move and a bulk move the same", () => {
+  const G = setup();
+  const rec = cancelledInPick(G);
+  const line = { record: rec, picks: [{ locationId: "b", name: "B-2", take: 1, reason: [], perName: null }] };
+  G.applyPutawayLines([line], "Put away");
+  const inB = G.state.cards.find(r => r.locationId === "b");
+  assert.equal(inB.putAway, undefined);
+  assert.equal(G.availableQty(inB), 1);
+  assert.equal(G.state.cards.find(r => r.locationId === pickId(G)).putAway, true, "the copy still in PICK keeps waiting");
+  G.moveCopies(G.state.cards.find(r => r.locationId === pickId(G)), "c", 1, "Moved");
+  const inC = G.state.cards.find(r => r.locationId === "c");
+  assert.equal(inC.putAway, undefined, "Move (desk and RF) drops it");
+  const G2 = setup();
+  const rec2 = cancelledInPick(G2);
+  G2.fileStack(rec2, "b");
+  assert.equal(rec2.putAway, undefined, "a bulk move or Move all drops it");
+  assert.equal(G2.availableQty(rec2), 2);
+});
+test("Filed into, Consolidate and Putaway never send a stack picked for a live order out of PICK", () => {
+  const G = setup();
+  stock(G, "a", 3);
+  stock(G, "b", 2);
+  G.locById("b").putaway = { enabled: true, rules: { op: "all", children: [] } };
+  const p = ticket(G, [{ qty: 2 }]);
+  G.completePickList(p.id);
+  const picked = G.state.cards.find(r => r.pickedFor === p.id);
+  assert.ok(picked);
+  assert.ok(!G.whatBelongsHere("b").rows.some(x => x.record === picked), "not in Filed into");
+  assert.ok(!G.consolidatePlan().some(g => g.stacks.includes(picked)), "not in Consolidate");
+  assert.equal(G.binPlan(pickId(G)).cards, 0, "not in Putaway's From a bin");
+  const line = { record: picked, picks: [{ locationId: "b", name: "B-2", take: 2, reason: [], perName: null }] };
+  assert.equal(G.applyPutawayLines([line], "Consolidated").moved, 0, "and applying one moves nothing");
+  assert.equal(picked.locationId, pickId(G));
 });

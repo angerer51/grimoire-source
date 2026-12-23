@@ -34,6 +34,16 @@ function mpTicket(G, lines, orderId) {
   }
   return p;
 }
+/* A ticket picked before #397 took its copies off stock and booked the sale at
+   Complete; the put-back path below is for those. Made here by shipping one and
+   taking the ship back off. */
+function legacyPick(G, p, opts) {
+  G.completePickList(p.id);
+  G.markPickListShipped(p.id);
+  p.status = "picked";
+  delete p.shipTakes; delete p.shippedAt; delete p.completion;
+  if (!(opts && opts.keepBack)) for (const l of p.lines) for (const pu of l.pickedResult.pulls) delete pu.back;
+}
 // A ticket picked before #489 kept no put-back record on its pulls.
 const asOldPick = p => { for (const l of p.lines) for (const pu of l.pickedResult.pulls) delete pu.back; };
 const tray = (G, name) => {
@@ -104,7 +114,7 @@ test("PICK-2026-0165's case: cancel a picked, packed ticket from before #489 int
   stock(G, 1, 6);                                              // the last copy: the stack goes at Finish
   stock(G, 2, 3, { num: "65", name: "Omniscience" });         // one of two: the stack stays
   const p = mpTicket(G, [{}, { collector: "65", name: "Omniscience", unitPrice: 12 }]);
-  G.completePickList(p.id);
+  legacyPick(G, p);
   asOldPick(p);
   p.packedAt = new Date().toISOString();
   G.noteOrderStatuses([{ id: p.orderId, status: "replaced" }]);
@@ -137,7 +147,7 @@ test("an older pick whose card is gone everywhere takes the printing's details f
   tray(G, "1. SORTING TRAY");
   stock(G, 1, 2.5);
   const p = mpTicket(G, [{}]);
-  G.completePickList(p.id);
+  legacyPick(G, p);
   asOldPick(p);
   const out = G.cancelPickedOrder(p.id, { infoFor: l => (l.collector === "55" ? INFO("Fierce Guardianship", "55") : null) });
   assert.equal(out.ok, true);
@@ -145,19 +155,21 @@ test("an older pick whose card is gone everywhere takes the printing's details f
   same([r.name, r.scryfallId, r.imageUrl, r.price, r.avgCost], ["Fierce Guardianship", "sf-55", "https://img.test/55.jpg", 20, 2.5]);
 });
 
-test("a pick made now keeps each pull's stack and cost, so even a foil's own details come back with no lookup", () => {
+test("a pick made since #397 is cancelled in place: the foil stays in PICK with its own details and cost, for put-away", () => {
   const G = setup();
   stock(G, 1, 7.5, { num: "132", name: "Fated Firepower", finish: "foil" });
   const p = mpTicket(G, [{ collector: "132", name: "Fated Firepower", finish: "foil" }], "781077-2737772");
   G.completePickList(p.id);
-  assert.ok(p.lines[0].pickedResult.pulls[0].back, "Manapool pulls record what puts them back");
-  assert.equal(G.state.cards.length, 0);
+  const from = Date.now() - DAY, to = Date.now() + DAY;
+  assert.equal(G.salesBetween(from, to).orders, 0, "no sale until it ships");
   const out = G.cancelPickedOrder(p.id);
   assert.equal(out.ok, true);
-  assert.equal(out.tray.name, "Sorting tray", "no tray yet: one is made");
-  assert.equal(out.tray.staging, true);
+  assert.equal(out.released, true);
+  assert.equal(G.sortingTrays().length, 0, "no tray is made");
   const r = G.state.cards[0];
-  same([r.locationId, r.finish, r.scryfallId, r.quantity, r.avgCost], [out.tray.id, "foil", "sf-132", 1, 7.5]);
+  same([r.locationId, r.finish, r.scryfallId, r.quantity, r.avgCost, r.putAway, r.pickedFor],
+    [G.virtualHome("pick").id, "foil", "sf-132", 1, 7.5, true, null]);
+  assert.equal(G.salesBetween(from, to).orders, 0);
 });
 
 test("with several sorting trays it asks which; a stack already in that tray just grows", () => {
@@ -167,7 +179,7 @@ test("with several sorting trays it asks which; a stack already in that tray jus
   stock(G, 3, 2);
   stock(G, 1, 2, { locationId: t2.id });
   const p = mpTicket(G, [{ qty: 2 }]);
-  G.completePickList(p.id);
+  legacyPick(G, p);
   const ask = G.cancelPickedOrder(p.id);
   assert.equal(ask.ok, false);
   assert.match(ask.error, /Choose which sorting tray/);
@@ -224,7 +236,7 @@ test("the desk won't complete an open ticket whose order is gone: it only set co
 });
 
 const SAM = { id: "u1", username: "sam", displayName: "Sam" };
-test("Warehouse Mode: copies already in hand for a gone order finish as picked, flagged, then go to the tray", () => {
+test("Warehouse Mode: copies already picked for a gone order finish as picked, flagged, then are released for put-away", () => {
   const G = setup();
   tray(G, "1. SORTING TRAY");
   stock(G, 3, 1.25);
@@ -238,11 +250,11 @@ test("Warehouse Mode: copies already in hand for a gone order finish as picked, 
   assert.ok(!out.refused);
   assert.equal(p.status, "picked");
   assert.equal(G.pickOrderCancelled(p), "replaced", "still flagged");
-  assert.equal(inLoc(G, "box")[0].quantity, 1, "what was in hand came off");
+  assert.equal(inLoc(G, "box")[0].quantity, 1, "what was picked left the bin");
   assert.equal(G.rfPackOrder(p.id), null, "and isn't packed");
   const back = G.cancelPickedOrder(p.id);
   assert.equal(back.ok, true);
-  same(inLoc(G, back.tray.id).map(r => [r.quantity, r.avgCost]), [[2, 1.25]]);
+  same(inLoc(G, G.virtualHome("pick").id).map(r => [r.quantity, r.avgCost, r.putAway]), [[2, 1.25, true]]);
 });
 
 test("Warehouse Mode: a gone order with nothing in hand doesn't hold up its batch, and stays open for the desk", () => {

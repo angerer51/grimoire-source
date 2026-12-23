@@ -1069,7 +1069,7 @@
      working in it, which only a manager or owner can change (the server
      keeps them as they are on anyone else's save). A personal account
      looks and saves exactly as before. */
-  const STORE_PREF_IDS = ["prefAutoPut", "prefAlloc", "prefCondition", "prefMovers", "prefCycleSize", "prefCycleThreshold", "prefRequireBinScan"];
+  const STORE_PREF_IDS = ["prefAutoPut", "prefAlloc", "prefCondition", "prefMovers", "prefCycleSize", "prefCycleThreshold", "prefRequireBinScan", "prefPickHome", "prefStageOn"];
   const PERSONAL_PREF_IDS = ["prefSimpleMode", "prefChime", "prefChimeMin"];
 
   async function loadStoreScope() {
@@ -1098,6 +1098,9 @@
     $("prefChimeMin").value = G.pref("chimeMin") == null ? 20 : G.pref("chimeMin");
     $("prefAutoPut").checked = s.autoPutaway !== false;
     $("prefRequireBinScan").checked = s.requireBinScan === true;
+    $("prefPickHome").value = G.pickHomeMode();
+    $("prefStageOn").checked = G.stageOn();
+    showContainers();
     $("prefAlloc").value = s.lotAllocation || "market";
     $("prefCondition").value = G.defaultCondition();
     $("prefMovers").value = s.moversDays || 7;
@@ -1134,6 +1137,9 @@
     const s = G.state.settings;
     s.autoPutaway = $("prefAutoPut").checked;
     s.requireBinScan = $("prefRequireBinScan").checked;
+    s.pickHome = $("prefPickHome").value === "containers" ? "containers" : "pick";
+    s.stageOn = $("prefStageOn").checked;
+    showContainers();
     s.lotAllocation = $("prefAlloc").value;
     s.defaultCondition = G.CONDITIONS.includes($("prefCondition").value) ? $("prefCondition").value : "NM";
     const md = parseInt($("prefMovers").value, 10);
@@ -1143,6 +1149,40 @@
     const cth = parseInt($("prefCycleThreshold").value, 10);
     s.cycleCountErrorThreshold = cth > 0 ? cth : 10;
     G.persistSettings();
+  }
+
+  /* Numbered containers (#397): made here as locations, so their labels print on
+     Locations like any bin's. Shown only when the store uses them. */
+  function showContainers() {
+    const on = $("prefPickHome").value === "containers";
+    $("prefContainers").hidden = !on;
+    if (!on) return;
+    $("mkLanesRow").hidden = !$("prefStageOn").checked;
+    const locs = G.state.locations;
+    const totes = locs.filter(l => l.container === "pick" && !l.virtual).length;
+    const carts = locs.filter(l => l.container === "cart").length;
+    const lanes = G.stageLanes().length;
+    const n = (k, w) => k + " " + w + (k === 1 ? "" : "s");
+    $("prefContainersHave").innerHTML = G.esc("You have " + n(totes, "tote") + " (" + n(carts, "cart") + ")" +
+      ($("prefStageOn").checked ? " and " + n(lanes, "staging lane") : "") + ". ") +
+      'Print their labels on <a href="/locations.html">Locations</a>.';
+    const staff = !G.canManageStore();
+    for (const id of ["mkTotes", "mkCart", "mkLanes"]) $(id).disabled = staff;
+  }
+  function makeContainersUI(kind) {
+    if (!G.canManageStore()) return;
+    const made = kind === "cart"
+      ? G.makeContainers("cart", { name: $("mkCartName").value, count: $("mkCartCount").value })
+      : kind === "lane" ? G.makeContainers("lane", { prefix: $("mkLanePrefix").value, count: $("mkLaneCount").value })
+        : G.makeContainers("tote", { prefix: $("mkTotePrefix").value, count: $("mkToteCount").value });
+    if (!made.length) {
+      UI.setStatus("prefContainersStatus", kind === "cart" ? "Give the cart a name no other location has." : "Give a name and how many.", "err");
+      return;
+    }
+    G.persist("Make " + made.length + " containers");
+    UI.setStatus("prefContainersStatus", "Made " + made.map(l => l.name).join(", ") + ".", "ok");
+    if (kind === "cart") $("mkCartName").value = "";
+    showContainers();
   }
 
   /* ============================== Shipping (#457) ============================== */
@@ -1750,6 +1790,9 @@
 
     PERSONAL_PREF_IDS.forEach(id => $(id).addEventListener("change", savePersonalPrefs));
     STORE_PREF_IDS.forEach(id => $(id).addEventListener("change", saveStorePrefs));
+    $("mkTotes").onclick = () => makeContainersUI("tote");
+    $("mkCart").onclick = () => makeContainersUI("cart");
+    $("mkLanes").onclick = () => makeContainersUI("lane");
 
     wireManapool();
     wirePitneyBowes();

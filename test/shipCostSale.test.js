@@ -65,10 +65,11 @@ function complete(G, listOpts, qty) {
   G.addToPickList(pl.id, { kind: "card", set: "a25", collector: "141", lang: "en", finish: "nonfoil",
     condition: "NM", name: "Lightning Bolt", qty, unitPrice: 2.5 });
   G.completePickList(pl.id);
+  G.markPickListShipped(pl.id);   // the sale, and its shipping cost, count at ship (#397)
   return pl;
 }
 
-test("completing a Manapool order's list freezes its shipping cost from Settings → Shipping", () => {
+test("shipping a Manapool order's list freezes its shipping cost from Settings → Shipping", () => {
   const G = stocked();
   const pl = complete(G, { source: "manapool", orderId: "order-1" }, 4);
   assert.equal(pl.shipCost.rule, "letter");

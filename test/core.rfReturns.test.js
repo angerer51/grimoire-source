@@ -52,7 +52,7 @@ test("booked copies are held, restock and damaged apart, and the RF views carry 
   for (const r of held) {
     assert.equal(G.availableQty(r), 0);
     assert.equal(priceRules.availableQty(plain(r)), 0, "the server agrees");
-    assert.equal(G.shelfQty(r, G.totesByStack()), r.quantity);
+    assert.equal(G.shelfQty(r), r.quantity);
     assert.match(G.heldOn(r), /^RMA-/);
   }
   assert.deepEqual(moneyLeaks([G.rfReturnList(), G.rfReturnView(rc.id)],
@@ -133,7 +133,7 @@ test("the returns page reads no financial field off anything", () => {
 
 test("what the order sent: the ticket's cards are the expected lines, the cost comes from its pick entries", async () => {
   const pk = (cost, qty, note) => ({ id: "e" + Math.random(), action: "pick", set: "tst", collector: "1", finish: "nonfoil", qty, cost, note });
-  const G = await setup([pk(-4, -1, "Picked for PICK-0001"), pk(-2, -1, "Picked for PICK-0001"), pk(-99, -1, "Picked for PICK-0010")]);
+  const G = await setup([pk(-4, -1, "Picked for PICK-0001"), pk(-2, -1, "Shipped PICK-0001"), pk(-99, -1, "Picked for PICK-0010")]);
   const order = { id: "o1", label: "#1001", lines: [] };
   G.state.pickLists.push(Object.assign(G.newPickList({ source: "manapool", orderId: "o1", orderLabel: "#1001" }),
     { lines: [{ kind: "card", set: "tst", collector: "1", lang: "en", finish: "nonfoil", condition: "NM", name: "Sol Ring", qty: 2, unitPrice: 9 },
@@ -144,6 +144,6 @@ test("what the order sent: the ticket's cards are the expected lines, the cost c
   assert.doesNotMatch(JSON.stringify(exp), /unitPrice|"9"/);
   G.pickListForOrder("o1").id = "PICK-0001";
   const costs = await G.returnSaleCosts("o1");
-  assert.equal(costs.get("tst|1|nonfoil"), 3, "(4 + 2) over 2 copies; another ticket's entries don't count");
+  assert.equal(costs.get("tst|1|nonfoil"), 3, "(4 + 2) over 2 copies, taken at pick (older tickets) or at ship (#397); another ticket's entries don't count");
   assert.equal((await G.returnSaleCosts("nope")).size, 0);
 });

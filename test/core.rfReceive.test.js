@@ -51,7 +51,7 @@ test("a booking is stock at once, held: on the shelf and movable, but not free t
   assert.equal(G.state.cards.filter(r => r.locationId === "tray").length, 2, "never merged with the free copies");
   assert.equal(G.availableQty(held[0]), 0);
   assert.equal(priceRules.availableQty(plain(held[0])), 0, "the server agrees");
-  assert.equal(G.shelfQty(held[0], G.totesByStack()), 3, "they're on the shelf");
+  assert.equal(G.shelfQty(held[0]), 3, "they're on the shelf");
   assert.equal(held[0].costQty, 0, "no cost until close");
   // A second booking of the same card joins the held stack.
   book(G, rc, 1);

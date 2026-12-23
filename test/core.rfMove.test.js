@@ -46,19 +46,22 @@ test("a lookup lists each bin by condition, finish and language, and the rest of
   same(where.stacks.map(s => [s.bin, s.condition, s.finish, s.lang, s.onShelf]),
     [["A-1", "LP", "foil", "en", 2], ["A-1", "NM", "nonfoil", "en", 5], ["B-2", "NM", "nonfoil", "de", 3]]);
 
-  // One lent, two in a tote: the shelf is the rest, and the three add up to the book.
+  // One lent, two picked: the picked two leave the bin for PICK (#397), the lent one stays on its book.
   const nm = stackAt(G, "a", r => r.condition === "NM" && r.collector === "1");
   nm.loans = [{ id: "l1", qty: 1, to: "Pat", at: "2026-10-01" }];
   const p = ticket(G, [{ qty: 2 }]);
   const t = { kind: "ticket", id: p.id };
   G.rfStartWork(t, ME);
   G.rfConfirmPull(t, G.rfPickWalk(t).next.id);
-  const row = G.rfCardWhere(key).stacks.find(s => s.id === nm.id);
+  const after = G.rfCardWhere(key).stacks;
+  const row = after.find(s => s.id === nm.id);
+  assert.equal(row.book, 3);
   assert.equal(row.onShelf, 2);
   assert.equal(row.lent, 1);
-  assert.equal(row.inTote, 2);
-  assert.match(row.toteWords, /^2 in a tote, pulled by/);
-  assert.equal(row.onShelf + row.lent + row.inTote, row.book);
+  const picked = after.find(s => s.picked);
+  same([picked.bin, picked.book, picked.onShelf], ["PICK", 2, 0]);
+  assert.ok(picked.picked.startsWith("Picked for "));
+  assert.equal(row.onShelf + row.lent, row.book);
 });
 
 test("a name search needs every word, and says when there are more than it shows", () => {
@@ -101,7 +104,7 @@ test("a move is the desk's move: splits the stack, carries cost, joins a matchin
   assert.equal(G.rfBinView("b").cards, 5);
 });
 
-test("copies in a tote and lent copies can never move; the rest can", () => {
+test("picked copies have left the bin, lent copies can never move; the rest can", () => {
   const G = setup();
   stock(G, "a", 6);
   const rec = stackAt(G, "a");
@@ -110,17 +113,17 @@ test("copies in a tote and lent copies can never move; the rest can", () => {
   const t = { kind: "ticket", id: p.id };
   G.rfStartWork(t, ME);
   G.rfConfirmPull(t, G.rfPickWalk(t).next.id);
-  assert.equal(G.rfMoveCheck(rec.id, "b", 4).ok, false, "6 - 1 lent - 2 in the tote leaves 3");
+  assert.equal(G.rfMoveCheck(rec.id, "b", 4).ok, false, "6 - 2 picked - 1 lent leaves 3");
   assert.equal(G.rfMoveCheck(rec.id, "b", 4).problem, "too-many");
   assert.equal(G.rfMoveCheck(rec.id, "b", 4).movable, 3);
   assert.equal(G.rfMoveCards(rec.id, "b", 4).ok, false);
   assert.equal(at(G, "b"), 0, "a refused move changes nothing");
   assert.equal(G.rfMoveCards(rec.id, "b", 3).ok, true);
   const left = stackAt(G, "a");
-  assert.equal(left.quantity, 3);
+  assert.equal(left.quantity, 1);
   assert.equal(G.lentQty(left), 1, "the loan stays with the copies still here");
   assert.equal(G.lentQty(stackAt(G, "b")), 0, "and doesn't follow the moved ones");
-  assert.equal(G.rfMoveCheck(left.id, "b", 1).ok, false, "all that's left is in the tote or lent");
+  assert.equal(G.rfMoveCheck(left.id, "b", 1).ok, false, "all that's left is lent");
   assert.equal(G.rfMoveCheck(left.id, "b", 0).ok, false);
   assert.equal(G.rfMoveCheck(left.id, "a", 1).problem, "same-bin");
   assert.equal(G.rfMoveCheck("gone", "b", 1).problem, "gone");

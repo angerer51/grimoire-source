@@ -49,6 +49,7 @@ const signupGuard = require("./lib/signupGuard");
 const orderLabels = require("./lib/orderLabels");
 const orderFees = require("./lib/orderFees");
 const shipCostBackfill = require("./lib/shipCostBackfill");
+const pickHomeCarryOver = require("./lib/pickHomeCarryOver");
 const orderShip = require("./lib/orderShip");
 const notifications = require("./lib/notifications");
 const notifyEvents = require("./lib/notifyEvents");
@@ -76,7 +77,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.23-01";
+const VERSION = "2026.12.23-02";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -4343,7 +4344,8 @@ route("POST", "/api/manapool/order/:id/shipped", async ({ req, res, params, user
    tickets. Ids and statuses only. */
 route("GET", "/api/manapool/cancelled-orders", async ({ res, user, docOwner }) => {
   if (!requireDocOwner(docOwner, res)) return;
-  httpu.sendJson(res, 200, { orders: await orderShip.cancelledOrders(user, docOwner) });
+  // And the ids Manapool has as shipped (#397), so a picked ticket for one is flagged to confirm.
+  httpu.sendJson(res, 200, { orders: await orderShip.cancelledOrders(user, docOwner), shipped: await orderShip.shippedOrders(user, docOwner) });
 });
 
 /* Marks the order shipped ON MANAPOOL (#454), right after the browser marks
@@ -4990,6 +4992,16 @@ async function main() {
       .then(r => { if (r && (r.filled || r.unfetchable || r.skipped || r.retry)) log("Manapool fees on older sales: filled " + r.filled + " in " + r.owners + " collection(s), fetched " + r.fetched + " order(s)" + (r.unfetchable ? ", " + r.unfetchable + " order(s) Manapool couldn't return (left as they are)" : "") + (r.skipped || r.retry ? (r.tries >= orderFees.MAX_TRIES ? "; gave up after " + r.tries + " tries" : "; runs again next boot") : "")); })
       .catch(e => log("Manapool fees on older sales failed (will retry next boot): " + e.message));
   }, 60 * 1000).unref();
+
+  // One-time (done-marker in migrations.json, #397): copies pulled in Warehouse
+  // Mode before picked cards had a home move off their bins into PICK, so a
+  // ticket mid-pick carries on. Soon after boot: until it runs, such a ticket's
+  // walk would ask for its pulls to be put back. See server/lib/pickHomeCarryOver.js.
+  setTimeout(() => {
+    pickHomeCarryOver.carryOverOnce({ log })
+      .then(r => { if (r && (r.copies || r.skipped)) log("Pulled cards into PICK: " + r.copies + " card(s) on " + r.tickets + " ticket(s) in " + r.owners + " collection(s)" + (r.skipped ? "; " + r.skipped + " collection(s) couldn't be updated, runs again next boot" : "")); })
+      .catch(e => log("Pulled cards into PICK failed (will retry next boot): " + e.message));
+  }, 2 * 1000).unref();
 
   // One-time (done-marker in migrations.json, #457): packing + postage cost
   // onto sales completed before shipping costs existed, from each account's

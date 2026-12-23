@@ -129,6 +129,8 @@
   }
 
   function putawayCellHtml(l) {
+    // A home for picked cards (#397): never a putaway target.
+    if (l.container) return '<span class="faint">' + UI.icon("package") + " " + G.esc(G.containerKindWord(l)) + "</span>";
     if (l.staging) return '<span class="faint"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#inbox></use></svg> tray</span>';
     if (!(l.putaway && l.putaway.enabled)) return '<span class="faint">off</span>';
     const onRules = G.criteriaConditions(l.putaway.rules).filter(r => r.on);
@@ -210,7 +212,8 @@
       div.innerHTML =
         '<div class="ln">' + G.esc(l.name) +
           ' <span class="pill type">' + G.esc(l.type) + "</span>" +
-          (l.staging ? '<span class="pill tray"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#inbox></use></svg> sorting tray</span>'
+          (l.container ? '<span class="pill tray">' + UI.icon("package") + " " + G.esc(G.containerKindWord(l)) + "</span>"
+            : l.staging ? '<span class="pill tray"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#inbox></use></svg> sorting tray</span>'
             : l.putaway && l.putaway.enabled
               ? '<span class="pill on">' + (onRules.length ? onRules.length + " rule" + (onRules.length === 1 ? "" : "s") : "catch-all") + "</span>"
               : '<span class="pill off">putaway off</span>') +
@@ -226,7 +229,10 @@
         (l.sortMethod ? '<div class="lsort"><span class="pill" title="Sorting method: how the cards inside are arranged">' +
           UI.icon("list") + " " + G.esc(G.locSortSummary(l.sortMethod)) + "</span></div>" : "") +
         capHtml +
-        (l.staging
+        (l.container
+          ? '<div class="rules faint">' + (l.container === "cart" ? "Holds its totes while picking. Picked cards go in the totes." : l.container === "stage"
+            ? "Picked orders wait here until they ship." : "Picked cards wait here until they ship.") + " Never a putaway target.</div>"
+          : l.staging
           ? '<div class="rules faint">Cards arrive here. File them out with ' +
             '<a href="/putaway.html?bin=' + encodeURIComponent(l.id) + '">Putaway → From a bin</a>.</div>'
           : onRules.length
@@ -537,8 +543,9 @@
       $("elMoveHint").className = "hint warn";
       return;
     }
-    const moving = byRule ? G.stacksMatchingRule(editId, moveCriteria) : G.state.cards.filter(r => r.locationId === editId);
-    const movingSealed = byRule ? [] : G.state.sealed.filter(r => r.locationId === editId);
+    // Not a stack picked for an order (#397): it moves only with its order.
+    const moving = (byRule ? G.stacksMatchingRule(editId, moveCriteria) : G.state.cards.filter(r => r.locationId === editId)).filter(r => !r.pickedFor);
+    const movingSealed = byRule ? [] : G.state.sealed.filter(r => r.locationId === editId && !r.pickedFor);
     if (!moving.length && !movingSealed.length) return;
     const ruleLabel = byRule ? G.criteriaExpressionText(moveCriteria) : "";
     const sealedStays = byRule && G.state.sealed.some(r => r.locationId === editId);
@@ -568,7 +575,7 @@
       G.logAudit({ action: "move", ...G.auditCard(r), qty: r.quantity, oldQty: r.quantity, newQty: r.quantity,
         from: src.name, to: G.locName(dest),
         note: byRule ? "Moved by rule (" + ruleLabel + ") into " + G.locName(dest) : "Location emptied into " + G.locName(dest) });
-      r.locationId = dest;
+      G.fileStack(r, dest);
     }
     G.normalizeMerge({ silent: true });
     if (movingSealed.length) G.moveAllSealedFromLocation(editId, dest);

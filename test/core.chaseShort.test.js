@@ -15,6 +15,9 @@ function setup() {
 const stock = (G, loc, qty) => G.addCopies({ set: "ltr", num: "344", lang: "en", finish: "nonfoil", condition: "NM", locationId: loc, qty,
   info: INFO("Rivendell"), unitCost: 2, action: "receipt", receiptId: "T1", note: "" });
 const onHand = (G, loc) => G.state.cards.filter(r => r.locationId === loc).reduce((n, r) => n + r.quantity, 0);
+// Since #397 a chased copy joins the ticket's others in PICK, and leaves stock when it ships.
+const inPick = G => onHand(G, G.virtualHome("pick").id);
+const ship = (G, p) => G.markPickListShipped(p.id);
 // A ticket with Rivendell short at bin a (found 0), picked.
 function shortTicket(G) {
   const p = G.newPickList({ source: "manapool", orderId: "o-1", orderLabel: "#1" });
@@ -45,10 +48,12 @@ test("the short was a mistake: the picker confirms the copy is in the bin", () =
   assert.equal(res.shortfall, 0);
   assert.equal(res.pulls.length, 1);
   assert.equal(res.pulls[0].qty, 1);
-  assert.equal(res.value, 12, "no printing left to price it by: the order's price stands in");
-  assert.equal(p.revenue, 12);
   assert.equal(G.pickListIsShort(p), false);
-  assert.equal(onHand(G, "a"), 0, "on-hand stays 0: put back and taken off");
+  assert.equal(onHand(G, "a"), 0, "put back and picked into PICK");
+  assert.equal(inPick(G), 1);
+  ship(G, p);
+  assert.equal(inPick(G), 0);
+  assert.equal(p.revenue, 12);
   assert.equal(G.locById("a").countWanted, null, "the count request the short made goes");
 });
 
@@ -60,7 +65,9 @@ test("copies on the book in another bin are pulled from there", () => {
   const out = G.chaseShortLine(p.id, G.pickKey(p.lines[0]), {});
   assert.equal(out.ok, true);
   assert.equal(onHand(G, "b"), 1);
+  assert.equal(inPick(G), 1);
   assert.equal(p.lines[0].pickedResult.pulls[0].locationId, "b");
+  ship(G, p);
   assert.equal(p.lines[0].pickedResult.cogs, 2);
   assert.equal(p.cogs, 2);
   assert.equal(G.pickListIsShort(p), false);
@@ -82,6 +89,7 @@ test("found in the bin keeps cost: other stack's average when the stack is gone,
   const p = shortTicket(G);
   const out = G.chaseShortLine(p.id, G.pickKey(p.lines[0]), { foundAt: "a" });
   assert.equal(out.ok, true);
+  ship(G, p);
   assert.equal(p.lines[0].pickedResult.cogs, 2);
   assert.equal(p.cogs, 2);
   const b = G.state.cards.find(r => r.locationId === "b");
@@ -103,5 +111,6 @@ test("with no cost anywhere the cost stays none", () => {
   stock(G, "a", 1);
   const p = shortTicket(G);
   G.chaseShortLine(p.id, G.pickKey(p.lines[0]), { foundAt: "a" });
+  ship(G, p);
   assert.equal(p.cogs, 0);
 });

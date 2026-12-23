@@ -59,17 +59,24 @@ async function findOrder(user, docOwner, orderId) {
 const CANCELLED_STATUSES = new Set(["replaced", "cancelled", "canceled", "refunded"]);
 const statusKey = s => String(s == null ? "" : s).trim().toLowerCase().replace(/[\s-]+/g, "_");
 const orderWasCancelled = s => CANCELLED_STATUSES.has(statusKey(s));
-const cancelledCache = new Map();   // user id -> { stamp, list }: one entry per account at most
-async function cancelledIn(userId) {
+/* Orders Manapool has as shipped (#397): a ticket picked in Grimoire whose order
+   went out from Manapool's own site keeps its cards on stock until someone
+   confirms it here, so the desk flags it. Same caches, same pass. */
+const SHIPPED_STATUSES = new Set(["shipped", "delivered", "fulfilled", "completed", "complete"]);
+const cancelledCache = new Map();   // user id -> { stamp, list, shipped }: one entry per account at most
+async function ordersIn(userId) {
   const stamp = await store.ordersStamp(userId);
   const hit = cancelledCache.get(userId);
-  if (hit && hit.stamp === stamp) return hit.list;
+  if (hit && hit.stamp === stamp) return hit;
   const doc = await store.readOrders(userId);
-  const list = (doc.orders || []).filter(o => o && o.id != null && orderWasCancelled(o.status))
-    .map(o => ({ id: String(o.id), status: statusKey(o.status) }));
-  cancelledCache.set(userId, { stamp, list });
-  return list;
+  const orders = (doc.orders || []).filter(o => o && o.id != null);
+  const list = orders.filter(o => orderWasCancelled(o.status)).map(o => ({ id: String(o.id), status: statusKey(o.status) }));
+  const shipped = orders.filter(o => SHIPPED_STATUSES.has(statusKey(o.status))).map(o => String(o.id));
+  const entry = { stamp, list, shipped };
+  cancelledCache.set(userId, entry);
+  return entry;
 }
+const cancelledIn = async userId => (await ordersIn(userId)).list;
 // -> [{ id, status }], one per order, across everyone working this inventory.
 async function cancelledOrders(user, docOwner) {
   const out = new Map();
@@ -77,6 +84,12 @@ async function cancelledOrders(user, docOwner) {
     for (const o of await cancelledIn(id)) if (!out.has(o.id)) out.set(o.id, o);
   }
   return [...out.values()];
+}
+// -> [order id], the orders Manapool has as shipped, across the same caches.
+async function shippedOrders(user, docOwner) {
+  const out = new Set();
+  for (const id of await holderCandidates(user, docOwner)) for (const o of (await ordersIn(id)).shipped) out.add(o);
+  return [...out];
 }
 const cancelledWord = s => ({ replaced: "replaced", refunded: "refunded" })[statusKey(s)] || "cancelled";
 
@@ -171,4 +184,4 @@ async function pushProcessing({ user, docOwner, orderId }) {
   return { ok: true, at, status: "processing" };
 }
 
-module.exports = { holderCandidates, findOrder, pushShipped, pushProcessing, cancelledOrders, orderWasCancelled, cancelledWord };
+module.exports = { holderCandidates, findOrder, pushShipped, pushProcessing, cancelledOrders, shippedOrders, orderWasCancelled, cancelledWord };
