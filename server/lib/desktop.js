@@ -88,8 +88,9 @@ function init(cfg) {
    exist. Mana Pool's Disconnect stays: it also forgets a pasted token.
    MTGJSON's identifier map and backfill too (#520: the data feed carries the
    price history, and MTGJSON is off the allowlist). The move file's
-   download too (#522): it moves an account off the hosted site. */
-const HOSTED_ONLY = /^\/api\/(tickets|admin\/(tickets|email|github|manapool-app|mtgjson)|manapool\/oauth\/(start|callback)|move\/export)(\/|$)/;
+   download too (#522): it moves an account off the hosted site. Delete my
+   account too (#585): a desktop copy's data is on the person's own PC. */
+const HOSTED_ONLY = /^\/api\/(tickets|admin\/(tickets|email|github|manapool-app|mtgjson)|manapool\/oauth\/(start|callback)|move\/export|account\/delete)(\/|$)/;
 const hostedOnly = pathname => HOSTED_ONLY.test(String(pathname || ""));
 
 /* ------------------------------ outbound allowlist ------------------------------ */

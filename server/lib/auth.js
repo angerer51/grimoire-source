@@ -286,6 +286,11 @@ async function createPasswordResetToken(userId) {
    too-short one doesn't burn the link. A disabled account's token is spent
    but changes nothing: same "invalid or expired" answer, no new password. */
 const RESET_INVALID = "This reset link is invalid or has expired.";
+/* Who may get and use a reset link: an active account, or (#585) one that
+   asked for its own deletion and is waiting, so a forgotten password
+   doesn't stand between them and calling it off. Anyone else that request
+   locked (an owner's staff) gets nothing, like any disabled account. */
+const canReset = u => !!u && (!u.disabled || !!(u.deletion && u.deletion.by === u.id));
 async function consumePasswordResetToken(token, newPassword) {
   const pn = passwordProblem(newPassword);
   if (pn) { const e = new Error(pn); e.status = 400; throw e; }
@@ -299,7 +304,7 @@ async function consumePasswordResetToken(token, newPassword) {
     return rec.userId;
   });
   const target = await findUserById(userId);
-  if (!target || target.disabled) { const e = new Error(RESET_INVALID); e.status = 400; throw e; }
+  if (!target || !canReset(target)) { const e = new Error(RESET_INVALID); e.status = 400; throw e; }
   await setPassword(userId, newPassword);
   await destroyAllSessions(userId);
   return findUserById(userId);
@@ -334,6 +339,13 @@ async function setDisabled(userId, disabled) {
     if (disabled && u.role === "admin") {
       const otherAdmins = db.users.filter(x => x.id !== userId && x.role === "admin" && !x.disabled).length;
       if (otherAdmins === 0) { const e = new Error("Cannot disable the last administrator."); e.status = 400; throw e; }
+    }
+    // #585: an account waiting to be deleted stays locked until the date;
+    // only the person who asked, by signing in, calls it off.
+    if (!disabled && u.deletion) {
+      const by = db.users.find(x => x.id === u.deletion.by);
+      const e = new Error("This account is being deleted (due " + String(u.deletion.at || "").slice(0, 10) + "). Only " +
+        (by ? by.username : "the person who asked") + " can stop it, by signing in before then, or an administrator with Cancel deletion."); e.status = 400; throw e;
     }
     u.disabled = !!disabled;
     await store.writeJson(store.p("users.json"), db);
@@ -1205,7 +1217,7 @@ module.exports = {
   accountActionProblem, maskEmail, emailShownTo, logName,
   createPasswordResetToken, consumePasswordResetToken,
   pruneInvites, pruneInviteList,
-  ROLES, ROLE_RANK, setRole, setDisabled,
+  ROLES, ROLE_RANK, setRole, setDisabled, canReset,
   ORG_ROLES, ORG_ROLE_RANK, hasOrgRole, setOrgMembership,
   touchPresence, presenceSnapshot, flushPresence, presenceByUser,
   createInvite, findInviteBySource, consumeInvite, markInviteUsed, releaseInvite, listInvites,

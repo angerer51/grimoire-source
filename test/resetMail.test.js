@@ -20,6 +20,7 @@ function harness({ accounts = [], configured = true, sendImpl, opts } = {}) {
   const logs = [];
   const stubAuth = {
     maskEmail: auth.maskEmail,
+    canReset: auth.canReset,
     findUsersByEmail: async email => {
       lookups.push(email);
       return accounts.filter(a => String(a.email).toLowerCase() === email);
@@ -111,6 +112,18 @@ test("a disabled account gets no forgot-password email", async () => {
   rm.forgot("gone@example.com");
   await rm.idle();
   assert.equal(sent.length, 0);
+});
+
+test("#585: an account waiting on its own deletion still gets the link (to sign in and stop it); a store's staff it locked don't", async () => {
+  const { rm, sent } = harness({ accounts: [
+    { id: "o", username: "owner", email: "shop@example.com", disabled: true, deletion: { by: "o", at: "2027-01-01" } },
+    { id: "s", username: "sam", email: "shop@example.com", disabled: true, deletion: { by: "o", at: "2027-01-01" } }
+  ] });
+  rm.forgot("shop@example.com");
+  await rm.idle();
+  assert.equal(sent.length, 1);
+  assert.match(JSON.stringify(sent[0]), /owner/);
+  assert.doesNotMatch(JSON.stringify(sent[0]), /sam/);
 });
 
 test("Send reset email is limited per admin: the 11th in 15 minutes waits and sends nothing", async () => {

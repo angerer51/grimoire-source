@@ -522,7 +522,7 @@ async function runDue(auth, orgs) {
   if (!cards.ready) return;
   const now = new Date();
 
-  const users = await auth.listUsers();
+  const users = await auth.listUsers({ withDisabled: true }); // #585: without it `disabled` is never set
   for (const user of users) {
     if (user.disabled || user.orgId) continue; // an org member has no personal collection to schedule - see the Store loop below
     await runScheduleFor(user.id, user.username, now);
@@ -574,7 +574,7 @@ async function refreshRowPrices(ownerKey) {
 /* Same personal-accounts-then-Stores loop shape as runDue() above. */
 async function runDailyPriceRefresh(auth, orgs) {
   if (!cards.ready) return;
-  const users = await auth.listUsers();
+  const users = await auth.listUsers({ withDisabled: true }); // #585: without it `disabled` is never set
   for (const user of users) {
     if (user.disabled || user.orgId) continue;
     try { await refreshRowPrices(user.id); } catch (e) { logger("daily row price refresh failed for " + user.username + ": " + e.message); }

@@ -50,7 +50,10 @@
       : '<td><span class="pill' + (u.role === "admin" ? " on" : "") + '">' + G.esc(u.role) + "</span></td>";
     // Everyone sees the state; an admin's Disable/Enable sits with the other
     // row actions (#164), so the column never has to be read backwards.
-    const statusCell = '<span class="pill' + (u.disabled ? "" : " on") + '">' + (u.disabled ? "disabled" : "active") + "</span>";
+    const statusCell = u.deletion
+      // #585: waiting to be deleted (the account itself asked, or its store's owner did).
+      ? '<span class="pill" title="' + G.esc("Asked for by " + u.deletion.by) + '">deleting ' + G.esc(new Date(u.deletion.at).toLocaleDateString()) + "</span>"
+      : '<span class="pill' + (u.disabled ? "" : " on") + '">' + (u.disabled ? "disabled" : "active") + "</span>";
     // Email and reset only on rows the viewer may act on (#154, #167): an
     // admin on everyone else, a moderator on nobody, nobody on their own row
     // (that's Settings → Account, which asks for the password). The server
@@ -64,7 +67,8 @@
       (canManage && G.desktop ? '<button class="small ghost" data-r="setPassword">Set a new password</button>' : "") +
       // Admin-only escape hatch for a lost phone AND lost recovery codes (#51).
       (G.isAdmin && u.twoFactor ? ' <button class="small ghost danger" data-r="reset2fa">Reset 2FA</button>' : "") +
-      (G.isAdmin ? ' <button class="small ghost" data-r="toggleDisabled">' + (u.disabled ? "Enable" : "Disable") + "</button>" : "");
+      (G.isAdmin && u.deletion ? ' <button class="small ghost" data-r="cancelDeletion">Cancel deletion</button>' : "") +
+      (G.isAdmin && !u.deletion ? ' <button class="small ghost" data-r="toggleDisabled">' + (u.disabled ? "Enable" : "Disable") + "</button>" : "");
     const lastSeen = u.presence ? u.presence.lastSeenAt : null;
     tr.innerHTML =
       "<td>" + G.esc(u.username) + (u.twoFactor ? ' <span class="pill on" title="Two-factor sign-in is on">2FA</span>' : "") + "</td>" +
@@ -137,7 +141,21 @@
           loadUsers();
         } catch (err) { UI.toast(err.message, "err"); e.target.value = u.role; }
       };
-      tr.querySelector('[data-r="toggleDisabled"]').onclick = async () => {
+      if (u.deletion) tr.querySelector('[data-r="cancelDeletion"]').onclick = async () => {
+        const self = u.deletion.by === u.username;
+        const ok = await UI.confirmDialog((self ? u.username + " asked" : u.deletion.by + " asked, for their whole organization,") +
+          " to delete " + (self ? "this account" : "it") + " on " + new Date(u.deletion.at).toLocaleDateString() + ".\n\n" +
+          "Cancel it? Every login that request locked comes back as it was, as if " + u.deletion.by + " had signed in. " +
+          "Do it only when you're sure it's what " + u.deletion.by + " wants.",
+          { title: "Cancel this deletion?", okLabel: "Cancel deletion", cancelLabel: "Keep it" });
+        if (!ok) return;
+        try {
+          const r = await G.api("/api/admin/users/" + encodeURIComponent(u.id) + "/cancel-deletion", { method: "POST" });
+          UI.toast("Deletion cancelled: " + r.users + " login(s) back.", "ok");
+          loadUsers();
+        } catch (err) { UI.toast(err.message, "err"); }
+      };
+      if (!u.deletion) tr.querySelector('[data-r="toggleDisabled"]').onclick = async () => {
         const next = !u.disabled;
         const ok = await UI.confirmDialog((next ? "Disable" : "Re-enable") + " " + u.username + "?",
           { title: next ? "Disable account?" : "Re-enable account?", danger: next });

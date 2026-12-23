@@ -269,6 +269,10 @@ $("form").onsubmit = async e => {
         $("submit").disabled = false;
         return;
       }
+      if (r && r.deletionCancelled) {
+        say("Password changed. Your account is no longer being deleted: everything is just as you left it.", "ok");
+        await new Promise(res => setTimeout(res, 3000));
+      }
       location.href = safeNext();
       return;
     }
@@ -320,6 +324,11 @@ $("form").onsubmit = async e => {
       say("Signed in with a recovery code - " + out.recovery.left + " left. Make new ones under Settings → Account.", "ok");
       await new Promise(r => setTimeout(r, 2500));
     }
+    if (out && out.deletionCancelled) {
+      // #585: signing back in during the wait calls the deletion off.
+      say("Welcome back. Your account is no longer being deleted: everything is just as you left it.", "ok");
+      await new Promise(r => setTimeout(r, 3000));
+    }
     location.href = safeNext();
   } catch (err) {
     // The server's invite problems all name the invite ("That invite has
@@ -362,6 +371,13 @@ $("form").onsubmit = async e => {
     setMode("register");
   } else {
     setMode("login");
+  }
+  // Back from Settings' Delete my account (#585): "now", or the date it goes.
+  const deleted = params.get("deleted");
+  if (deleted === "now") say("Your account is deleted. Thanks for using Grimoire.", "ok");
+  else if (deleted && !isNaN(Date.parse(deleted))) {
+    say("Your account is locked and will be deleted on " + new Date(deleted).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) +
+      ". Changed your mind? Sign in before then and everything comes back.", "ok");
   }
   (mode === "forgot" ? $("email") : mode === "reset" ? $("password") : $("username")).focus();
 })();

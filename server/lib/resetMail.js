@@ -177,7 +177,7 @@ function createResetMail(deps, opts) {
 
   async function sendForgot(email, signal) {
     let targets = [];
-    try { targets = (await auth.findUsersByEmail(email)).filter(u => !u.disabled); }
+    try { targets = (await auth.findUsersByEmail(email)).filter(auth.canReset); }
     catch (e) { log("password reset lookup failed: " + e.message); return; }
     if (!targets.length) return;
     const many = targets.length > 1;

@@ -5,7 +5,7 @@
   let logTab = "audit";
 
   const AUDIT_ACTIONS = ["", "add", "remove", "edit", "move", "delete", "list", "import", "receipt",
-    "transfer", "cost", "putaway", "ship", "build", "location", "price", "lend", "undo"];
+    "transfer", "cost", "putaway", "ship", "build", "location", "price", "lend", "undo", "account"];
   // One neutral badge per action, the word doing the work; only the two
   // that take cards away are red (#164: no extra accent colours).
   const AUDIT_LABELS = { list: "LISTING" };

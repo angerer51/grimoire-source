@@ -65,6 +65,8 @@ const backup = require("./lib/backup");
 const packingSlips = require("./lib/packingSlips");
 const slipPrinter = require("./lib/slipPrinter");
 const slipBins = require("./lib/slipBins");
+const accountDeletion = require("./lib/accountDeletion");
+const logTrim = require("./lib/logTrim");
 
 const ROOT = path.resolve(__dirname, "..");
 const PUBLIC = path.join(ROOT, "public");
@@ -74,7 +76,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.21-02";
+const VERSION = "2026.12.23-01";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -674,7 +676,10 @@ route("POST", "/api/auth/login", async ({ req, res }) => {
   }
 
   const user = await auth.findUser(uname);
-  const ok = user && !user.disabled && auth.verifyPassword(body.password, user.pwd);
+  // #585: an account waiting to be deleted is disabled, but its password is
+  // still checked: the requester signing in cancels the deletion, and anyone
+  // else it locked is told why (below, after the 2FA code).
+  const ok = user && (!user.disabled || !!user.deletion) && auth.verifyPassword(body.password, user.pwd);
   if (!ok) {
     // Same message and roughly the same cost either way - a wrong username must
     // not be distinguishable from a wrong password.
@@ -705,9 +710,16 @@ route("POST", "/api/auth/login", async ({ req, res }) => {
     }
   }
   clearFailures(keys);
+  const deletion = await accountDeletion.signInState(user);
+  if (deletion && deletion.refuse) {
+    log("login refused, account being deleted: " + user.username + " from " + ip);
+    httpu.sendError(res, 403, deletion.refuse);
+    return;
+  }
+  const deletionCancelled = deletion && deletion.cancel ? await accountDeletion.cancel(user.id) : null;
   const { sid, days } = await auth.createSession(user.id, CFG, req);
   await store.ensureUserDir(user.id);
-  httpu.sendJson(res, 200, { user: auth.publicUser(user), recovery },
+  httpu.sendJson(res, 200, { user: auth.publicUser(user), recovery, deletionCancelled: deletionCancelled ? { at: deletionCancelled.at } : null },
     { "Set-Cookie": auth.sessionCookie(sid, CFG, days, req) });
   log("login: " + user.username + " from " + ip + (auth.hasTwoFactor(user) ? " (2FA)" : ""));
 }, { open: true });
@@ -1028,6 +1040,36 @@ route("POST", "/api/auth/password", async ({ req, res, user }) => {
     { "Set-Cookie": auth.sessionCookie(sid, CFG, days, req) });
 });
 
+/* Delete my account (#585, server/lib/accountDeletion.js). Hosted only
+   (desktop.HOSTED_ONLY). GET: what the confirm lists. POST { when, password,
+   code }: the password again, and the 2FA code when it's on, like turning
+   2FA off. "now" erases at once; "7"/"90" lock everything it takes and
+   wait. Either way this browser is signed out. */
+route("GET", "/api/account/delete", async ({ res, user }) => {
+  httpu.sendJson(res, 200, await accountDeletion.describe(user.id));
+});
+route("POST", "/api/account/delete", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 4096);
+  const when = String(body.when || "");
+  if (!Object.prototype.hasOwnProperty.call(accountDeletion.WHEN_DAYS, when)) {
+    httpu.sendError(res, 400, "Pick when to delete it: right away, in 7 days or in 90 days."); return;
+  }
+  if (!(await requirePassword(req, user, body.password, res))) return;
+  if (auth.hasTwoFactor(user)) {
+    const r = await auth.checkSecondFactor(user.id, body.code);
+    if (!r.ok) { await reauthFailed(req, user, res, "That code didn't work. Use the newest code from your authenticator app, or a recovery code."); return; }
+  }
+  const out = await accountDeletion.request(user.id, when);
+  let deleted = false;
+  if (when === "now") {
+    // A failure partway leaves the request (due now) for the next sweep, a minute away.
+    try { deleted = !!(await accountDeletion.eraseNow(user.id)); }
+    catch (e) { log("account deletion for " + user.username + " stopped partway, the sweep finishes it: " + e.message); }
+  }
+  httpu.sendJson(res, 200, { ok: true, when, at: out.at, kind: out.kind, deleted },
+    { "Set-Cookie": auth.clearCookie(CFG, req) });
+});
+
 /* Always the same response whether or not the address is on file - same
    anti-enumeration posture as login (index.js's noFailure comment above) and
    as GET /api/share/:username below. Every call counts against the throttle
@@ -1139,8 +1181,11 @@ route("POST", "/api/auth/reset", async ({ req, res }) => {
       httpu.sendJson(res, 200, { ok: true, needsSignIn: true });
       return;
     }
+    // #585: signed straight in, so a deletion they asked for is called off,
+    // as at a sign-in (a 2FA account cancels at its sign-in, above).
+    const cancelled = await accountDeletion.cancel(user.id);
     const { sid, days } = await auth.createSession(user.id, CFG, req);
-    httpu.sendJson(res, 200, { ok: true, user: auth.publicUser(user) },
+    httpu.sendJson(res, 200, { ok: true, user: auth.publicUser(user), deletionCancelled: cancelled ? { at: cancelled.at } : null },
       { "Set-Cookie": auth.sessionCookie(sid, CFG, days, req) });
   } catch (e) {
     noteFailure(keys);
@@ -1524,7 +1569,9 @@ route("GET", "/api/admin/users", async ({ url, res, user }) => {
     // link (#154) - the page hides those buttons otherwise. The two routes
     // check again; this is only so the page doesn't offer them.
     canManage: !auth.accountActionProblem(user, u),
-    presence: presenceMap[u.id] || null
+    presence: presenceMap[u.id] || null,
+    // #585: waiting to be deleted: when, and who asked (this account or its owner).
+    deletion: u.deletion ? { at: u.deletion.at, by: (db.users.find(x => x.id === u.deletion.by) || {}).username || "" } : null
   }));
   if (q) list = list.filter(u => (u.username + " " + u.displayName).toLowerCase().includes(q));
   if (auth.ROLES.includes(roleFilter)) list = list.filter(u => u.role === roleFilter);
@@ -1550,6 +1597,15 @@ route("POST", "/api/admin/users/:id/2fa-reset", async ({ res, params, user }) =>
   await auth.destroyAllSessions(params.id);
   log("2FA reset by admin " + user.username + " for user " + params.id);
   httpu.sendJson(res, 200, { ok: true });
+}, { admin: true });
+
+/* #585: an administrator calls off a deletion that's waiting, for someone
+   who can't sign in to do it themselves. The whole request goes, exactly as
+   the requester's own sign-in would cancel it; logged and in the activity log. */
+route("POST", "/api/admin/users/:id/cancel-deletion", async ({ res, params, user }) => {
+  const out = await accountDeletion.cancel(params.id, { admin: user });
+  if (!out) { httpu.sendError(res, 404, "That account isn't waiting to be deleted."); return; }
+  httpu.sendJson(res, 200, { ok: true, users: out.users, requester: out.requester });
 }, { admin: true });
 
 route("POST", "/api/admin/users/:id/disabled", async ({ req, res, params }) => {
@@ -4626,6 +4682,17 @@ async function runDueJobs() {
     }
   } else mpSales.setTopupMode(false, "The cap top-up is turned off on this server, so sales are collected once a day.");
 
+  // #585: server.log keeps the last 90 days, for everyone (privacy.html).
+  // First tick of each day; no hour, no network, no email.
+  if (jobs.logTrimDay !== day) {
+    jobs.logTrimDay = day;
+    await store.writeJobs(jobs);
+    try {
+      const n = logTrim.trim(store.p("server.log"));
+      if (n) log("[job] server log trimmed to the last " + logTrim.KEEP_DAYS + " days (" + n + " older lines dropped)");
+    } catch (e) { log("[job] server log trim failed: " + e.message); }
+  }
+
   // The data feed's publish side (#520, the owner's server): last, after
   // whatever card rebuild, price snapshot or sales pull this tick ran. Each
   // tick it rebuilds only the parts that changed (usually nothing), and
@@ -4845,6 +4912,7 @@ async function main() {
   github.init(CFG);
   priceRules.init({ log: tagLog("priceRules") });
   notifyEvents.init({ log });
+  accountDeletion.init({ log: tagLog("account") });
 
   if (hasArg("--add-user")) { await cards.init(CFG, { log: () => {} }).catch(() => {}); await cliAddUser(CFG); return; }
   if (hasArg("--invite")) { await cliInvite(); return; }
@@ -4982,6 +5050,14 @@ async function main() {
 
   runDueJobs().catch(e => log("job check failed: " + e.message));
   setInterval(() => runDueJobs().catch(e => log("job check failed: " + e.message)), 10 * 60 * 1000);
+
+  // #585: account deletions whose date has come (7 or 90 days after the
+  // request). Every minute rather than once a day, so one goes when it says:
+  // a cheap users.json read, and it only ever erases what's due, so running
+  // it at boot changes nothing a restart shouldn't. Sends no email.
+  const sweepDeletions = () => accountDeletion.sweep().catch(e => log("account deletion sweep failed: " + e.message));
+  sweepDeletions();
+  setInterval(sweepDeletions, 60 * 1000).unref();
 
   // #499: once the grace week is over, the old pasted Mana Pool tokens are
   // deleted (once; nothing can save a new one). Not a daily job and sends no

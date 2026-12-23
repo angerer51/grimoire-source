@@ -98,6 +98,20 @@
         <p class="hint" style="margin-top:0" id="adminNote"></p>
         <button id="adminOpen" class="primary" type="button">Open the admin dashboard</button>
       </section>
+
+      <!-- ===================== Delete my account (#585): the website only ===================== -->
+      <section class="flat" style="margin-top:8px" id="deleteAccount" data-hosted-only>
+        <div class="callout bad">
+          <span class="cico"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#triangle-alert></use></svg></span><div class="cbody">
+            <h3>Danger zone</h3>
+            <span id="deleteWhat">Deletes your account from the website, for good.</span>
+            You pick right away, in 7 days or in 90 days; until then, signing in again stops it.
+            <a href="/help.html#delete-account">More in Help</a>
+            <div style="margin-top:10px"><button id="deleteGo" class="danger" type="button"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#trash-2></use></svg> Delete my account…</button></div>
+            <div id="deleteStatus" class="status"></div>
+          </div>
+        </div>
+      </section>
   </div>
 
   <div id="panePrefs" class="settings-pane" hidden>

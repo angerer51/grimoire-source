@@ -95,7 +95,7 @@
       <li><b>Email preferences</b>: whether you get the daily digest.</li>
       <li><b>Server logs</b>: each sign-in with the username and the IP address it came from, refused sign-ups and
         sign-ins with their IP address, each invite request and shop enquiry with the IP address it came from, and
-        errors. The log is capped in size, so the oldest lines drop off.</li>
+        errors. The log keeps the last 90 days, for everyone; older lines are deleted every day.</li>
     </ul>
     <p>Card details and prices (from Scryfall, MTGJSON and Mana Pool's public sales data) are stored too, but those
       are public data about cards, not about you. Your browser also keeps a few small preferences on your own device,
@@ -159,12 +159,33 @@
     <h2>4. How long it's kept, and deleting it</h2>
     <ul class="deflist">
       <li>Your account and everything in it are kept for as long as the account exists. The activity log keeps
-        about the last 90 days. A signed-in device is signed out after 7 days unused, and asked for the password at
+        about the last 90 days, and the server log the last 90 days (section 1). A signed-in device is signed out after 7 days unused, and asked for the password at
         least every 30 days.</li>
       <li><b>Get a copy</b> of your collection any time: Card Inventory's <b>Export…</b> menu downloads it as a
         spreadsheet, and a transfer file moves everything to the download.</li>
       <li><b>Stop email</b>: untick the daily digest in Settings, or use the unsubscribe link in any digest.</li>
-      <li><b>Delete your account</b>: ask the owner (section 7), and the account and its data will be deleted.</li>
+      <li id="delete"><b>Delete your account</b> yourself: <b>Settings → Account → Delete my account</b>. It asks for your
+        password (and your two-factor code if it's on), offers to download everything first, and lets you pick when:
+        <b>right away</b>, with no undo; <b>in 7 days</b>; or <b>in 90 days</b>, if you'd like longer to change your mind.
+        With a wait, the account is locked at once and hidden from everyone else; signing in again before the date stops
+        the deletion and puts everything back. Forgot your password? <b>Forgot password?</b> on the sign-in page still
+        works for you while it waits, and signing in with the new password stops it too. The owner can also cancel it for
+        you: since a locked account can't sign in, ask through
+        <a href="https://github.com/angerer51/grimoire-source/issues">GitHub issues</a> (section 7). On the date, or right away, everything section 1 lists for the account is
+        deleted: the account, your collection and its saved copies, the activity log, customers, Mana Pool orders and
+        labels, the Mana Pool connection (it is also ended at Mana Pool) and the Pitney Bowes key, sign-ins, two-factor
+        sign-in, notifications, friends, sharing and trade offers, support tickets and invites you made.
+        <ul>
+          <li>An organization's owner deletes the whole organization: every store in it with all its data, and
+            every staff and manager login in it. Staff who sign in while it waits are told it is being deleted and by whom;
+            only the owner's sign-in stops it. With a second owner, only your own login goes: the business carries on, and
+            any Mana Pool orders fetched through you move to the other owner. If your Mana Pool connection is the one the
+            stores sell through, the other owner connects theirs first.</li>
+          <li>Staff and managers delete their own login and settings only. The store's stock, orders and customers
+            stay with its owner, and your name stays on what you did in its activity log.</li>
+          <li>What stays: your username in the server log until it ages out (90 days at most), and a bug report or feature
+            request already copied into the private GitHub tracker (section 1).</li>
+        </ul></li>
     </ul>
   </section>
 
@@ -209,7 +230,7 @@
     <h2>7. Contact</h2>
     <p>Questions about this page are welcome as
       <a href="https://github.com/angerer51/grimoire-source/issues">issues on GitHub</a>. Issues there are public, so
-      leave out anything private. For something about your own website account, such as deleting it, use the
+      leave out anything private. For something about your own website account, use the
       <b>Support</b> tab in <a href="/help.html#tab=support">Help</a> while signed in: it isn't public.</p>
   </section>
 </main>

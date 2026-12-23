@@ -164,29 +164,114 @@
         : "Your cards, bins, receipts, pick history, customers, Mana Pool orders, decks, trades and settings.") +
         " Passwords and the Mana Pool and shipping connections stay behind: you set those up again on the desktop.";
     $("moveOutRow").hidden = member;
-    $("moveOutGo").onclick = async () => {
-      const password = await UI.promptDialog("Your password", { title: "Download everything", password: true, okLabel: "Download" });
-      if (password == null) return;
-      $("moveOutGo").disabled = true;
-      UI.setStatus("moveOutStatus", "Putting the file together…", "work");
-      try {
-        const res = await fetch("/api/move/export", {
-          method: "POST", credentials: "same-origin",
-          headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ password })
-        });
-        if (!res.ok) throw await errorOf(res);
-        const blob = await res.blob();
-        const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || "grimoire-move.grimoire";
-        let c = {};
-        try { c = JSON.parse(res.headers.get("X-Move-Counts") || "{}"); } catch (e) { /* just no numbers */ }
-        G.downloadBlob(blob, name);
-        UI.setStatus("moveOutStatus", "Downloaded " + name + ": " + plural(c.stacks, "stack") + " in " + plural(c.locations, "bin") +
-          (c.stores ? ", " + plural(c.stores, "store") : "") + ", " + plural(c.accounts, "account") +
-          ". Keep it safe: it holds your customers' details and buyers' addresses.", "ok");
-      } catch (e) {
-        UI.setStatus("moveOutStatus", e.message, "err");
+    $("moveOutGo").onclick = () => downloadEverything("moveOutStatus");
+  }
+
+  /* The Move to desktop file (#522). Also offered first by Delete my account
+     (#585). Resolves true once the file is downloaded. */
+  async function downloadEverything(statusId) {
+    const password = await UI.promptDialog("Your password", { title: "Download everything", password: true, okLabel: "Download" });
+    if (password == null) return false;
+    $("moveOutGo").disabled = true;
+    UI.setStatus(statusId, "Putting the file together…", "work");
+    let ok = false;
+    try {
+      const res = await fetch("/api/move/export", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ password })
+      });
+      if (!res.ok) throw await errorOf(res);
+      const blob = await res.blob();
+      const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || "grimoire-move.grimoire";
+      let c = {};
+      try { c = JSON.parse(res.headers.get("X-Move-Counts") || "{}"); } catch (e) { /* just no numbers */ }
+      G.downloadBlob(blob, name);
+      UI.setStatus(statusId, "Downloaded " + name + ": " + plural(c.stacks, "stack") + " in " + plural(c.locations, "bin") +
+        (c.stores ? ", " + plural(c.stores, "store") : "") + ", " + plural(c.accounts, "account") +
+        ". Keep it safe: it holds your customers' details and buyers' addresses.", "ok");
+      ok = true;
+    } catch (e) {
+      UI.setStatus(statusId, e.message, "err");
+    }
+    $("moveOutGo").disabled = false;
+    return ok;
+  }
+
+  /* Delete my account (#585; server/lib/accountDeletion.js). Hosted only.
+     Owners and personal accounts are offered Download everything first; the
+     confirm says what goes (an owner's staff logins by name) and picks when;
+     "right away" asks once more, with no undo. Then the password, and the
+     2FA code when it's on. */
+  const dayText = iso => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  function wireDeleteAccount() {
+    if (G.desktop) return;
+    // What goes depends on the person's place, a second owner included: the
+    // server's own answer, the one the confirm uses too.
+    const words = {
+      login: "Deletes your own login from the website, for good. The store's stock, orders and customers stay with the organization.",
+      organization: "Deletes your organization from the website for good: every store in it with all its data, and every staff and manager login.",
+      account: "Deletes your account and everything in it from the website, for good."
+    };
+    G.api("/api/account/delete").then(d => { if (words[d.kind]) $("deleteWhat").textContent = words[d.kind]; }).catch(() => {});
+    $("deleteGo").onclick = async () => {
+      UI.setStatus("deleteStatus", "");
+      let d;
+      try { d = await G.api("/api/account/delete"); }
+      catch (e) { UI.setStatus("deleteStatus", e.message, "err"); return; }
+      if (d.problem) { UI.setStatus("deleteStatus", d.problem, "err"); return; }
+
+      if (d.canDownload) {
+        const first = await UI.confirmDialog("Before you delete anything, you can download everything in " +
+          (d.kind === "organization" ? "the organization" : "your account") +
+          " as one file (the same file as Move to desktop Grimoire, on the Data tab). Once it's deleted, there's no getting it back.",
+          { title: "Download a copy first?", okLabel: "Download everything", altLabel: "Go on without it" });
+        if (!first) return;
+        if (first === true && !(await downloadEverything("deleteStatus"))) return;
       }
-      $("moveOutGo").disabled = false;
+
+      const names = d.members.map(m => m.displayName + " (" + m.username + ", " + (m.orgRole || "staff") + ")");
+      const what = d.kind === "organization"
+        ? "This deletes " + (d.org || "your organization") + ": " + plural(d.stores.length, "store") +
+          " with all their cards, bins, receipts, orders, customers and history, your login" +
+          (names.length ? ", and these logins:\n  " + names.join("\n  ") : ".")
+        : d.kind === "login"
+          ? "This deletes your login and your personal settings. The store's stock, orders and customers stay with its owner, and your name stays on what you did in its activity log."
+          : "This deletes your account and everything in it: cards, bins, receipts, decks, customers, orders, trades, friends and settings, and your Mana Pool and Pitney Bowes connections.";
+      const choose = { label: "When", value: "7", options: [
+        { value: "now", label: "Delete right away (no undo)" },
+        { value: "7", label: "In 7 days (" + dayText(d.dates["7"]) + ")" },
+        { value: "90", label: "Keep my data for 90 days (" + dayText(d.dates["90"]) + ")" }
+      ] };
+      const ok = await UI.confirmDialog(what + "\n\nIn 7 or 90 days: " + (d.kind === "organization" ? "every login above is" : "you are") +
+        " locked out at once, and signing in again before the date stops it and puts everything back. Right away: no waiting and no undo.",
+        { title: "Delete your account?", danger: true, okLabel: "Delete my account", choose });
+      if (!ok) return;
+      const when = choose.value;
+      if (when === "now") {
+        const sure = await UI.confirmDialog("Everything goes now, and there is no undo: nobody can bring it back, the owner of Grimoire included." +
+          (names.length ? "\n\nThese logins go with it:\n  " + names.join("\n  ") : ""),
+          { title: "Delete it right away?", danger: true, okLabel: "Delete it now" });
+        if (!sure) return;
+      }
+      const password = await UI.promptDialog("Your password", { title: "Delete my account", password: true, okLabel: "Delete" });
+      if (password == null) return;
+      let code = "";
+      if (d.twoFactor) {
+        code = await UI.promptDialog("Authenticator code (or a recovery code)", { title: "Delete my account", okLabel: "Delete" });
+        if (code == null) return;
+      }
+      // A wait keeps everything for a possible return: save the last change first.
+      if (when !== "now") await G.saveAll(10000).catch(() => false);
+      $("deleteGo").disabled = true;
+      UI.setStatus("deleteStatus", when === "now" ? "Deleting…" : "Locking your account…", "work");
+      try {
+        const r = await G.api("/api/account/delete", { method: "POST", body: { when, password, code } });
+        G.leaveWithoutSaving();
+        location.href = "/login.html?deleted=" + encodeURIComponent(r.when === "now" ? "now" : r.at);
+      } catch (e) {
+        UI.setStatus("deleteStatus", e.message, "err");
+        $("deleteGo").disabled = false;
+      }
     };
   }
 
@@ -1616,6 +1701,7 @@
     wireTwoFactor();
     wireRecoveryCode();
     wireMoveOut();
+    wireDeleteAccount();
     wireMoveIn();
     wireBackup();
     showUpdateNote();

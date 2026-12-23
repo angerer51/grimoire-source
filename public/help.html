@@ -682,6 +682,7 @@
       </ul>
       <p>A <b>moderator</b> gets <b>Accounts</b> (view only, no email addresses) and can answer <b>Support tickets</b>. Everything else is for administrators.</p>
       <p>Accounts with two-factor sign-in show a <b>2FA</b> tag. If someone lost their phone and recovery codes, press <b>Reset 2FA</b> on their row. It turns two-factor off and signs them out everywhere. Do it only once you're sure it's them.</p>
+      <p data-hosted-only>An account waiting to be deleted (<a href="#delete-account">Delete my account</a>) shows <b>deleting</b> and the date. If the person who asked can't sign in to stop it and asks you to, press <b>Cancel deletion</b> on their row (or on any login that request locked): every login it locked comes back as it was, as if they'd signed in, and the activity log says you did it.</p>
       <h3 id="admin-email">Outgoing email</h3>
       <p>One provider sends password resets, the daily digest, support-ticket emails and invites. With Resend and no verified sending domain, mail reaches only your own Resend address. Verify your domain and change the from-address before emailing everyone.</p>
       <h3 id="admin-github">GitHub issues</h3>
@@ -731,6 +732,19 @@
         <li><b><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#mail></use></svg> Daily digest email</b>: on by default. Each morning it summarizes your previous day. No news, no email. Untick it here or press <b>Unsubscribe</b> in any digest. <b>Preview yesterday's</b> shows it; <b>Email me one now</b> sends one.</li>
         <li><b><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#bell></use></svg> Notifications</b>: the bell on every page. Its number is unread items. Press one to open what it's about and mark it read; <b>Mark all read</b> clears the count. You hear about trade offers and their answers, friend requests, a friend sharing with you, support replies, organization changes, wanted cards arriving for a customer, watch-list targets hit, a watch-list card that starts <b>SELLING FAST</b> on Manapool (once when it starts, not every day it stays that way, and not again if it dips and comes back within a week), and a friend owning a watch-list card (checked daily, and only if they share <b>Full</b>). Choose which kinds you get under <b>Settings → Account → Notifications</b>.</li>
         <li><b>Password</b>: changing it signs out your other devices. <b>Sign out of every device</b> signs out all of them, this one too, without changing the password. You're signed out after 7 days of not using a device, and asked for your password at least every 30 days.</li>
+        <li id="delete-account" data-hosted-only><b><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#trash-2></use></svg> Delete my account</b> (the website only; at the bottom of <b>Settings → Account</b>): deletes your account from the website for good.
+          <ol class="steps">
+            <li>Press <b>Delete my account…</b>. If it's your own account or you own the organization, it first offers <b>Download everything</b>: the same file as <a href="#move-to-desktop">Move to desktop Grimoire</a>. Take it if you might want your data later.</li>
+            <li>Read what goes, then pick <b>When</b>: <b>Delete right away</b> (no undo: it asks once more), <b>In 7 days</b> (the usual), or <b>Keep my data for 90 days</b> if you'd like longer to change your mind.</li>
+            <li>Enter your password, and your two-factor code if it's on.</li>
+          </ol>
+          With 7 or 90 days, you're signed out and the account is locked straight away, and nobody else sees it. <b>Changed your mind? Just sign in</b> before the date: the deletion stops and everything is back as it was. Forgot your password? <b>Forgot password?</b> on the sign-in page still works for you while it waits; signing in with the new one stops it too. On the date, it's all deleted.
+          <ul>
+            <li><b>Your own account</b>: your cards, bins, receipts, decks, customers, Mana Pool orders, trades, friends, settings and the Mana Pool and Pitney Bowes connections (Mana Pool's is ended on Mana Pool's side too).</li>
+            <li><b>An organization's owner</b>: the whole organization, every store in it with all its data, and every staff and manager login. The confirm names them. Staff who sign in while it waits are told the store is being deleted and who asked; only the owner signing in stops it. With a second owner, only your own login goes: any Mana Pool orders fetched through you move to the other owner, and if your Mana Pool connection is the one the stores sell through, Grimoire asks the other owner to connect theirs first (Settings → Integrations).</li>
+            <li><b>Staff and managers</b>: your login and personal settings only. The store's stock, orders and customers stay with the owner, and your name stays on what you did in its activity log.</li>
+          </ul>
+          The <a href="/privacy.html#delete">Privacy Policy</a> lists exactly what's deleted. The server keeps its log for 90 days, then each day's oldest lines are deleted, for everyone.</li>
         <li id="privacy-terms"><b>Privacy and terms</b>: the <a href="/privacy.html">Privacy Policy</a> lists everything the website stores (its owner, who runs the server, can see all of it), how your Mana Pool and Pitney Bowes connections are stored (<a href="/privacy.html#credentials">that part</a>), and what the download sends: nothing personal. The <a href="/terms.html">Terms of Service</a> are the rules for using the website. The code that runs Grimoire is public at <a href="https://github.com/angerer51/grimoire-source">github.com/angerer51/grimoire-source</a>.</li>
         <li><b>Preferences</b> (right column of Settings): yours alone on a personal account. In a store, <b>Simple mode</b> and the chime stay personal, but receiving, condition, movers and cycle-count defaults are shared, and only managers and owners can change them.</li>
       </ul>
@@ -970,6 +984,13 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.23-01</span><span class="ce-date">Dec 23, 2026</span></div>
+      <ul>
+        <li>New: <b>Delete my account</b>, at the bottom of <b>Settings → Account</b> on the website. Pick <b>right away</b>, <b>in 7 days</b> or <b>in 90 days</b>; with a wait the account is locked at once, and signing in again before the date stops it. A store's owner deletes the whole organization with its staff logins; staff and managers delete only their own login.</li>
+        <li>Changed: the server log now keeps only the last 90 days. The <b>Privacy Policy</b> says both.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.21-02</span><span class="ce-date">Dec 21, 2026</span></div>
       <ul>
