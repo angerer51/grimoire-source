@@ -2,11 +2,18 @@
 /* Update checks (#523, slice 5 of #517). Desktop mode only: the hosted site
    never runs any of this.
 
-   Once a day (and right away when the data feed says it needs a newer copy,
-   feed.js needsUpdate), a desktop copy asks GitHub for the public repo's
+   Each time it starts (#594), then once a day while it runs (hourly when the
+   data feed says it needs a newer copy, feed.js needsUpdate), a desktop copy
+   asks GitHub for the public repo's
    latest release (#516): one plain, unauthenticated GET with a fixed
    User-Agent, no cookie, no query, no ID and nothing about the shop. A
-   release named like a newer version is offered under Admin -> System.
+   release named like a newer version is offered under Admin -> System and
+   (#594) on every desk page: notice() is what any signed-in desktop user may
+   read. When Grimoire opens (a fresh desk window on this PC itself) with a
+   newer version out, the page starts the update itself (ui.js updOnLoad,
+   POST /api/desktop/update/install, any signed-in user on this PC: only ever
+   the verified latest release, nothing from the page). One found while it's open gets the
+   bar until the next open.
    Updating, on the Windows app (#521) only: download the release's setup and
    its .sha256, check the setup against it (and its size against the
    release's), then start the setup on this install's folder. The setup asks
@@ -46,6 +53,8 @@ let checking = null;
 let install = null;              // { phase, version, got, total, error, at }; phase: downloading,
                                  // checking, starting, started (setup open), closed (setup ended, no update), failed
 let timers = [];
+let boot = "";                   // #594: one id per start, so a page's Not now lasts until the app restarts
+let startChecked = false;        // the check made at start has answered (or none goes out: switched off)
 
 const urls = () => desktop.updateUrls(cfg);
 const newer = latest => !!(current && latest && VERSION_RE.test(latest.version) && latest.version > current);
@@ -228,13 +237,15 @@ async function downloadVerified(latest, dir, onBytes) {
 }
 
 /* Starts the setup on this install's folder, detached so it outlives this
-   server (which it stops). /update keeps its window in front of Grimoire's.
+   server (which it stops). /update keeps its window in front of Grimoire's;
+   /auto (#594) runs it with no clicks and opens Grimoire again when done (a
+   setup from before #594 ignores /auto and waits for Update and Finish).
    onExit(code) runs if the setup ends while this server still runs. An
    update that goes through stops this server first (Grimoire.exe --quit), so
    that means the setup was cancelled or failed (#561). */
 function launchSetup(file, dir, spawnFn, onExit) {
   return new Promise((resolve, reject) => {
-    const child = (spawnFn || spawn)(file, ["/update", "/dir=" + dir], { cwd: path.dirname(file), detached: true, stdio: "ignore", windowsHide: false });
+    const child = (spawnFn || spawn)(file, ["/update", "/auto", "/dir=" + dir], { cwd: path.dirname(file), detached: true, stdio: "ignore", windowsHide: false });
     child.once("error", reject);
     child.once("spawn", () => {
       child.unref();   // its exit is still reported; it just doesn't keep this server up
@@ -306,7 +317,28 @@ function setEnabled(on) {
   if (enabled) tick();
 }
 
-/* opts: { log, version, needsUpdate: () => bool } */
+/* #594: what any signed-in desktop user may read, for the update on open and
+   the bar on every desk page (ui.js): whether a newer version is out, which,
+   its release page, whether this copy can install it, and how an update is
+   going (or, in plain words, why it didn't go through). Nothing else of
+   status() (no check errors or times). Switched off: only that, so nothing
+   shows. boot is new each start. The route adds local (the page is on this
+   PC itself): only a fresh window there is Grimoire opening (ui.js). */
+function notice() {
+  if (!enabled) return { on: false, boot, checked: true };
+  const latest = state.latest;
+  const available = newer(latest);
+  const inst = install && latest && install.version === latest.version ? install : null;
+  return {
+    on: true, boot, checked: startChecked, current,
+    available, needed: !!needsUpdate(),
+    latest: available ? { version: latest.version, page: latest.page, setup: !!latest.setup } : null,
+    canInstall: !!installDir(),
+    install: inst ? { phase: inst.phase, got: inst.got, total: inst.total, error: inst.error || null } : null
+  };
+}
+
+/* opts: { log, version, needsUpdate: () => bool, checkNow: bool (the server starting, #594) } */
 async function init(config, opts) {
   cfg = config || {};
   const o = opts || {};
@@ -315,18 +347,25 @@ async function init(config, opts) {
   if (o.needsUpdate) needsUpdate = o.needsUpdate;
   timers.forEach(t => clearTimeout(t));
   timers = [];
+  boot = crypto.randomBytes(8).toString("hex");
+  startChecked = false;
   if (!desktop.on()) return;
   const ds = await desktop.readSettings(store).catch(() => ({ updates: true }));
   enabled = ds.updates !== false;
   desktop.setUpdatesEnabled(enabled);
   await load();
-  // A minute after boot (not during it), then looked at every quarter hour.
-  timers.push(setTimeout(tick, 60 * 1000), setInterval(tick, 15 * 60 * 1000));
+  // #594: ask now, each time Grimoire opens, so the first page can say so
+  // within seconds (not awaited: boot goes on meanwhile). Then looked at
+  // every quarter hour for the daily (or hourly) re-check.
+  // A one-shot command (--stop-in, --add-user...) isn't Grimoire opening: no check.
+  if (enabled && o.checkNow) check().catch(e => log("check failed: " + e.message)).finally(() => { startChecked = true; });
+  else startChecked = true;
+  timers.push(setInterval(tick, 15 * 60 * 1000));
   timers.forEach(t => t.unref && t.unref());
 }
 
 module.exports = {
-  init, check, tick, status, setEnabled, startInstall, UA,
+  init, check, tick, status, notice, setEnabled, startInstall, UA,
   // for tests
   _: { parseRelease, fetchLatest, downloadVerified, launchSetup, setupEnded, get,
     setInstall: job => { install = job; }, newer: v => newer(v), setupName, VERSION_RE }

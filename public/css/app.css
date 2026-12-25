@@ -1885,6 +1885,28 @@ body.kiosk{display:block;font-size:16px}
   background:#2a1a0e;color:#f6a777;font-family:var(--mono);font-weight:500;
   border-bottom:1px solid var(--gold-dim);
 }
+/* Desktop updates (#594, ui.js): the bar across the top of every desk page
+   (the one full --gold field; red --neg for "Update needed") and the
+   "Updating Grimoire" screen shown while Grimoire updates itself on open. */
+.upd-bar{display:flex;align-items:center;gap:10px 14px;padding:12px 22px;background:var(--gold);color:var(--on-gold);font-size:14px;flex-wrap:wrap}
+.upd-bar.bad{background:var(--neg)}
+.upd-bar #updBarIcon{display:flex;flex:none}
+.upd-bar #updBarIcon .ic{width:22px;height:22px}
+.upd-bar .upd-t{min-width:0;flex:1 1 300px}
+.upd-bar b{font-family:var(--mono);font-weight:600;letter-spacing:.06em;margin-right:8px}
+.upd-bar .upd-go{background:var(--on-gold);color:var(--text);border:1px solid var(--on-gold);border-radius:var(--radius-xs);font-weight:600;
+  min-height:38px;padding:0 16px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;font-size:13px}
+.upd-bar .upd-go:hover{background:#000;border-color:#000}
+.modal.upd-window{width:480px;padding:28px 28px 22px;border-top:4px solid var(--gold)}
+.modal.upd-window.bad{border-top-color:var(--neg)}
+.upd-window h2{font-size:24px;margin:12px 0 8px}
+.upd-window .upd-v{font-family:var(--mono);font-size:15px;margin:0 0 12px;color:var(--text)}
+.upd-window .hint{margin:0 0 16px}
+.upd-window .upd-notes{margin:12px 0 0;text-align:center}
+.upd-ico{width:48px;height:48px;display:flex;align-items:center;justify-content:center;background:var(--gold);color:var(--on-gold);border-radius:var(--radius)}
+.upd-window.bad .upd-ico{background:var(--neg)}
+.upd-ico .ic{width:26px;height:26px}
+.upd-window .upd-step{font-family:var(--mono);font-size:13px;color:var(--text);margin:0 0 12px;min-height:3em;outline:none}
 .page-loading{
   position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
   background:var(--bg);color:var(--muted);font-size:13px;

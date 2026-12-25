@@ -43,17 +43,18 @@
 
 <main class="s-main">
   <h1>Updating Grimoire</h1>
-  <p class="s-lead">Once a day Grimoire asks GitHub whether a newer version is out. Updating keeps all your data.</p>
+  <p class="s-lead">Each time it opens, and once a day while it runs, Grimoire asks GitHub whether a newer version is out, and it updates itself as it opens. Updating keeps all your data.</p>
   <!--video:updating--><!--/video-->
-  <p>That daily question is all Grimoire sends: no account, no ID, nothing about you, your shop or how you use it (like any website, GitHub sees your internet address). When there's a newer version, <b>Admin → System → Updates</b> says <b>Version … is available</b>, and administrators see it at the top of <b>Settings</b> too.</p>
+  <p>That question is all Grimoire sends: no account, no ID, nothing about you, your shop or how you use it (like any website, GitHub sees your internet address). When there's a newer version, opening Grimoire updates it, with nothing to press:</p>
   <ol class="s-steps">
-    <li>Press <b>Update to …</b> under <b>Admin → System → Updates</b>. Grimoire downloads the new version's setup and checks it against the checksum published with it. If they don't match, nothing is run.</li>
-    <li>The Grimoire setup opens. Press <b>Update</b> there. Grimoire saves your work and closes, and the setup puts the new version in. Your data, settings and logins stay exactly as they are.</li>
-    <li>Leave <b>Open Grimoire now</b> ticked and press <b>Finish</b>. <b>Settings</b> shows the new version number.</li>
+    <li><b>Updating Grimoire to version …</b> covers the page. Grimoire downloads the new version's setup and checks it against the checksum published with it. If they don't match, nothing is run.</li>
+    <li>The setup saves your work, closes Grimoire, puts the new version in and opens Grimoire again, in about a minute. Your data, settings and logins stay exactly as they are. <b>Settings</b> shows the new version number.</li>
   </ol>
+  <p>An update never starts in the middle of your work: only opening Grimoire's window on the computer it runs on starts one, never a phone or another computer on the shop's Wi-Fi. One that comes out while Grimoire is open shows an orange bar across the top of every page until the next time it opens. If the update can't run (no internet, for example), Grimoire opens as usual, the bar says why, and it tries again next time.</p>
   <h2>Other ways</h2>
   <ul>
-    <li><b>Check now</b> asks straight away. To stop the daily check, untick <b>Check for new versions of Grimoire</b>: Grimoire then doesn't contact GitHub at all.</li>
+    <li>Administrators can update straight away from the bar's <b>Update now</b>, or <b>Update to …</b> under <b>Admin → System → Updates</b>.</li>
+    <li><b>Check now</b> asks straight away. To stop the checks (and the updates), untick <b>Check for new versions of Grimoire</b>: Grimoire then doesn't contact GitHub at all.</li>
     <li>You can always download the newest setup from the <a href="https://github.com/angerer51/grimoire-source/releases/latest" rel="noopener noreferrer">releases page</a> and open it yourself: it updates the copy you have.</li>
     <li>On a Mac or Linux, download the new version's files from <a href="https://github.com/angerer51/grimoire-source" rel="noopener noreferrer">GitHub</a> over the old ones (keep your <code>config.json</code>) and start Grimoire again. Grimoire shows a link to the release page when one is out.</li>
   </ul>

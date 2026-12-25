@@ -33,7 +33,7 @@
 
 <main class="legal">
   <h1>Privacy Policy</h1>
-  <p class="legal-date">Last updated Dec 21, 2026</p>
+  <p class="legal-date">Last updated Dec 24, 2026</p>
 
   <p>Grimoire keeps track of a Magic: The Gathering collection or a card shop's stock. You can use it two ways: on
     the <b>website</b>, where your data lives on Grimoire's server, or as a <b>download</b>, where your data stays on
@@ -92,7 +92,10 @@
         tracked.</li>
       <li><b>Invite requests and shop enquiries</b>: the name, email address and note you send, and for a shop
         enquiry the shop's name, its rough size and what it wants to do. While a request is waiting, a scrambled form of the internet (IP) address it came from is kept to stop floods, then dropped.</li>
-      <li><b>Email preferences</b>: whether you get the daily digest.</li>
+      <li><b>Email preferences</b>: whether you get the daily digest. The digest itself is put together when it's sent
+        and isn't kept. Besides your day's activity and collection, it lists the Mana Pool orders you marked shipped
+        the day before (order number, number of cards, order total and ship date), never the buyer's name or
+        address. In an organization, only the Owner and Managers get that list.</li>
       <li><b>Server logs</b>: each sign-in with the username and the IP address it came from, refused sign-ups and
         sign-ins with their IP address, each invite request and shop enquiry with the IP address it came from, and
         errors. The log keeps the last 90 days, for everyone; older lines are deleted every day.</li>
@@ -201,9 +204,10 @@
         no cookie, no list of your cards. Like any website, Cloudflare (in front of the server) and the server see your IP address; the server holds it in memory
         briefly to limit how fast one address can download, and never writes it down or logs it. You can turn the
         feed off in Admin → System; card data then comes straight from Scryfall.</li>
-      <li><b>The update check</b>: once a day it asks GitHub whether a newer version of Grimoire is out. The request
-        carries nothing about you or your shop, though GitHub sees your IP address as it would for any visit. You
-        can turn it off in Admin → System.</li>
+      <li><b>The update check</b>: each time it opens, and once a day while it runs, it asks GitHub whether a newer version of Grimoire is out. The request
+        carries nothing about you or your shop, though GitHub sees your IP address as it would for any visit. When
+        one is out, Grimoire downloads it from GitHub as it opens (again sending nothing about you) and installs it.
+        You can turn both off in Admin → System.</li>
       <li><b>Scryfall</b>, for a few card details the feed doesn't carry. Card pictures load in your browser from
         Scryfall's and TCGplayer's image servers, as on the website.</li>
       <li><b>Mana Pool</b>, only if you connect it: you paste in an access token, which stays on your computer and is

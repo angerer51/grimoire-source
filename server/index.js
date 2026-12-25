@@ -77,7 +77,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.23-02";
+const VERSION = "2026.12.25-02";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -2040,6 +2040,33 @@ route("POST", "/api/admin/desktop/feed", async ({ req, res, user }) => {
 route("GET", "/api/admin/desktop/updates", async ({ res }) => {
   httpu.sendJson(res, 200, updates.status());
 }, { admin: true, desktop: true });
+
+/* #594: the update on open and the bar on every desk page (ui.js), for any
+   signed-in desktop user: a newer version, which, its release page, an update
+   under way. The switch and Check now stay administrators'. */
+route("GET", "/api/desktop/update", async ({ req, res }) => {
+  // local: this page is on the PC Grimoire runs on (a phone or another
+  // computer on the Wi-Fi isn't), the only place opening it updates it.
+  httpu.sendJson(res, 200, Object.assign(updates.notice(), { local: desktop.isLocalRequest(req) }));
+}, { desktop: true });
+
+/* #594: Grimoire opening with a newer version out updates itself, whoever
+   opens it, so any signed-in user may start it, but only from the PC itself:
+   a tab on another device on the Wi-Fi must never stop Grimoire under the
+   person working at the PC (the bar tells them; an administrator's Update
+   now, with its confirm, is the admin route). It takes nothing from the
+   page: only the latest release from GitHub, checked against its checksum,
+   on the Windows app, exactly as Admin's Update. A second window opening at
+   the same time gets 409 ("already on its way") and follows the first. */
+route("POST", "/api/desktop/update/install", async ({ req, res, user }) => {
+  if (!desktop.isLocalRequest(req)) {
+    httpu.sendError(res, 403, "Grimoire updates itself when it's opened on the computer it runs on."); return;
+  }
+  try {
+    updates.startInstall(user.username + " (Grimoire opening)");
+    httpu.sendJson(res, 202, Object.assign(updates.notice(), { local: true }));
+  } catch (e) { httpu.sendError(res, e.status || 500, e.message); }
+}, { desktop: true });
 
 route("POST", "/api/admin/desktop/updates", async ({ req, res, user }) => {
   const body = await httpu.readJsonBody(req, 1024);
@@ -4904,10 +4931,12 @@ async function main() {
   // Before cards.init: a desktop copy's first card download comes from the feed (#520).
   await feed.init(CFG, { log: tagLog("feed") });
   // #523: desktop only; a refused feed manifest (newer schema) makes the update check due at once.
-  await updates.init(CFG, { log: tagLog("updates"), version: VERSION, needsUpdate: () => !!feed.status().needsUpdate });
+  // #594: the server itself checks at once; a one-shot command (the desktop app's Quit is one) never does.
+  await updates.init(CFG, { log: tagLog("updates"), version: VERSION, needsUpdate: () => !!feed.status().needsUpdate,
+    checkNow: !ONE_SHOT_FLAGS.some(hasArg) });
   await mtgjson.init(CFG, { log: tagLog("mtgjson") });
   auditStore.init(CFG);
-  digest.init({ store, prices, audit: auditStore, mailer, cards, orgs, cfg: CFG, log: tagLog("digest") });
+  digest.init({ store, prices, audit: auditStore, mailer, cards, orgs, orderShip, integrations, mpAuth, cfg: CFG, log: tagLog("digest") });
   integrations.init(CFG, { log: tagLog("integrations") });
   mpAuth.init(CFG, { log: tagLog("manapool-auth") });
   await mpAuth.load().catch(e => log("Mana Pool app settings unreadable: " + e.message));

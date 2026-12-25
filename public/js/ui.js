@@ -4677,6 +4677,257 @@ window.UI = (function () {
     main.insertBefore(el, main.firstChild);
   }
 
+  /* ============================== Desktop updates (#594) ==============================
+     Desktop Grimoire only: the hosted site never draws or asks for any of it.
+     The server asks GitHub the moment it starts (server/lib/updates.js).
+     Grimoire opening with a newer version out updates itself, whoever opens
+     it: the "Updating Grimoire" screen, the verified install (POST
+     /api/desktop/update/install, nothing sent but the request) and the setup
+     with no clicks, which opens Grimoire again on the new version. An open is
+     a fresh desk window on the PC itself: notice().local (the server's own
+     isLocalRequest; its install route refuses anything else) and an Edge app
+     window's empty sessionStorage. The window and the server have separate
+     lives: closing the window leaves the server in the tray, sometimes for
+     days, and reopening it is still an open. Not an open, so never forced:
+     moving between pages, a window reloading after a restart (the phones
+     switch, a restore, a crash: it was open and in use) and any tab on
+     another device on the Wi-Fi.
+     A version found while a window is open never interrupts: the orange bar
+     stays on every desk page (administrators can press Update now; anyone
+     else is told it updates itself next time). When the update can't run, the
+     page carries on with the bar saying why, and the next open tries again.
+     "Update needed" (the data feed wants a newer version) is the same, red. */
+  const UPD_WAIT_MS = 20000;
+  const UPD_OPEN_KEY = "grimoire.updateOpenedOn";   // sessionStorage: the start this window has opened on
+  const UPD_BUSY = ["downloading", "checking", "starting"];
+  let updState = null, updTimer = null, updForcing = false;
+  const updPhase = d => (d && d.install && d.install.phase) || "";
+  const updUnderWay = d => UPD_BUSY.includes(updPhase(d)) || updPhase(d) === "started";
+  const updMb = n => (Number(n || 0) / 1048576).toFixed(1);
+  const updOpenedOn = () => { try { return sessionStorage.getItem(UPD_OPEN_KEY) || ""; } catch (e) { return ""; } };
+  const updMarkOpened = boot => { try { sessionStorage.setItem(UPD_OPEN_KEY, String(boot || "")); } catch (e) { /* every page counts as an open */ } };
+  // Why this copy can't update itself, or "" when it can.
+  function updCant(d) {
+    if (!d.canInstall) return "This copy wasn't installed with the Windows setup, so it can't update itself.";
+    if (!(d.latest && d.latest.setup)) return "Its Windows setup isn't on the release yet.";
+    return "";
+  }
+  // Why the last try didn't go through (plain words, no full stop), or "".
+  function updWhy(d) {
+    const ph = updPhase(d);
+    if (ph === "failed") return String(d.install.error || "something went wrong").replace(/\.$/, "");
+    if (ph === "closed") return "its setup closed before it finished";
+    return "";
+  }
+  const updFailed = d => updWhy(d) ? "The last update didn't go through: " + updWhy(d) + "." : "";
+
+  /* Admin -> System's Update and the bar's Update now (administrators): the
+     confirm, then the same install as an open. Resolves the server's answer
+     once the download has started, or null when cancelled; throws when the
+     server refuses. */
+  async function installDesktopUpdate(version) {
+    const ok = await confirmDialog("Grimoire downloads version " + version + " from GitHub, checks it against the release's checksum and installs it. " +
+      "It saves your work, closes for about a minute and opens again on the new version. Your data stays as it is.",
+      { title: "Update to version " + version + "?", okLabel: "Download and update" });
+    if (!ok) return null;
+    try { return await G.api("/api/admin/desktop/updates/install", { method: "POST", body: {} }); }
+    finally { updRefresh(); }
+  }
+  async function updGo(btn) {
+    const d = updState;
+    if (!d || !d.latest) return;
+    if (btn) btn.disabled = true;
+    try { if (await installDesktopUpdate(d.latest.version)) updForce(false); }
+    catch (e) { toast("The update didn't start: " + (e.message || e), "err"); }
+    if (btn) btn.disabled = false;
+  }
+
+  function updBarEl() {
+    let b = $("updBar");
+    if (b) return b;
+    const main = $("appMain");
+    if (!main) return null;
+    b = document.createElement("div");
+    b.id = "updBar";
+    b.className = "upd-bar";
+    b.setAttribute("role", "status");
+    b.hidden = true;
+    b.innerHTML = '<span id="updBarIcon"></span><span class="upd-t"><b id="updBarTitle"></b> <span id="updBarText"></span></span>' +
+      '<button type="button" class="upd-go" id="updBarGo" hidden>' + icon("download") + " Update now</button>" +
+      '<a class="upd-go" id="updBarPage" target="_blank" rel="noopener noreferrer" hidden></a>';
+    // Above the sticky header, at the very top of the page.
+    main.insertBefore(b, main.firstChild);
+    return b;
+  }
+  /* The bar: no close button; it goes only when there's nothing to update. */
+  function drawUpdBar(d) {
+    const ph = updPhase(d);
+    const v = d && d.latest ? d.latest.version : "";
+    let title = "", text = "", go = false, page = false;
+    if (d && d.on && d.available && UPD_BUSY.includes(ph)) {
+      title = "UPDATING";
+      text = ph === "downloading" ? "Downloading version " + v + ": " + updMb(d.install.got) + " of " + updMb(d.install.total) + " MB…"
+        : ph === "checking" ? "Checking the download against the release's checksum…" : "Starting the setup…";
+    } else if (d && d.on && d.available && ph === "started") {
+      title = "UPDATING";
+      text = "Grimoire is updating to version " + v + ". It saves your work, closes, and opens again by itself in about a minute.";
+    } else if (d && d.on && d.available) {
+      title = d.needed ? "UPDATE NEEDED" : "UPDATE AVAILABLE";
+      const cant = updCant(d), failed = updFailed(d);
+      text = d.needed ? "Card data and prices are frozen until Grimoire is updated to version " + v + "."
+        : "Version " + v + " is out. You have " + d.current + ".";
+      if (!d.canInstall) {
+        text += " " + cant + (G.isAdmin ? " Get the new version from its release page." : " Ask an administrator to get the new version.");
+        page = G.isAdmin;
+      } else {
+        // A phone or another computer on the Wi-Fi never updates it: only opening it on the PC does.
+        const where = d.local ? "opens" : "opens on the computer it runs on";
+        if (cant) text += " " + cant + " Grimoire tries again the next time it " + where + ".";
+        else {
+          if (failed) text += " " + failed;
+          text += failed ? " It tries again the next time Grimoire " + where + "."
+            : " Grimoire updates itself the next time it " + where + (G.isAdmin ? ", or now." : ".");
+          go = G.isAdmin;
+        }
+      }
+    } else if (d && d.on && d.needed) {
+      title = "UPDATE NEEDED";
+      text = "Card data and prices are frozen until Grimoire is updated. No newer version is out yet: Grimoire keeps checking.";
+    }
+    const b = title ? updBarEl() : $("updBar");
+    if (!b) return;
+    b.hidden = !title;
+    if (!title) return;
+    b.classList.toggle("bad", !!d.needed);
+    $("updBarIcon").innerHTML = icon(d.needed ? "triangle-alert" : "download");
+    $("updBarTitle").textContent = title;
+    $("updBarText").textContent = text;
+    $("updBarGo").hidden = !go;
+    $("updBarGo").onclick = () => updGo($("updBarGo"));
+    const pg = $("updBarPage");
+    pg.hidden = !page;
+    if (page) { pg.href = d.latest.page; pg.innerHTML = "Get version " + esc(v) + " " + icon("external-link"); }
+  }
+
+  /* The "Updating Grimoire" screen: nothing to press and no way out (it ends
+     when Grimoire closes for the new version, or when the update can't run). */
+  function updScreenEl() {
+    let el = $("updWindow");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "updWindow";
+    el.className = "modal-backdrop";
+    el.hidden = true;
+    el.innerHTML = '<div class="modal upd-window" role="dialog" aria-modal="true" aria-labelledby="updWinTitle" aria-describedby="updWinText">' +
+      '<div class="upd-ico" id="updWinIcon"></div>' +
+      '<h2 id="updWinTitle"></h2>' +
+      '<p class="upd-v" id="updWinVersions"></p>' +
+      '<p class="upd-step" id="updWinStep" role="status" aria-live="polite" tabindex="-1"></p>' +
+      '<p class="hint" id="updWinText"></p>' +
+      '<p class="hint upd-notes"><a id="updWinNotes" target="_blank" rel="noopener noreferrer">What\'s new in this version ' + icon("external-link") + "</a></p>" +
+      "</div>";
+    document.body.appendChild(el);
+    return el;
+  }
+  function drawUpdScreen(d) {
+    const v = d.latest ? d.latest.version : "", ph = updPhase(d);
+    updScreenEl().querySelector(".upd-window").classList.toggle("bad", !!d.needed);
+    $("updWinIcon").innerHTML = icon("download");
+    $("updWinTitle").textContent = "Updating Grimoire";
+    $("updWinVersions").innerHTML = "to version <b>" + esc(v) + "</b>…<br>You have " + esc(d.current) + ".";
+    $("updWinStep").textContent = ph === "checking" ? "Checking the download against the release's checksum…"
+      : ph === "starting" ? "Starting the setup…"
+      : ph === "started" ? "Putting the new version in. Grimoire saves your work, closes, and opens again by itself in about a minute."
+      : d.install && d.install.total ? "Downloading: " + updMb(d.install.got) + " of " + updMb(d.install.total) + " MB…" : "Downloading…";
+    $("updWinText").textContent = (d.needed ? "Card data and prices are frozen until it's done. " : "") +
+      "There's nothing to press, and your data stays as it is.";
+    $("updWinNotes").href = (d.latest && d.latest.page) || "#";
+  }
+  /* Shows the screen and follows the update (start: ask for it first). */
+  async function updForce(start) {
+    if (updForcing) return;
+    updForcing = true;
+    let d = updState;
+    drawUpdScreen(d);
+    const el = updScreenEl();
+    el.setAttribute("data-must-finish", "");
+    if (el.hidden) showModal("updWindow", "updWinStep");
+    if (start) {
+      try { d = await G.api("/api/desktop/update/install", { method: "POST", body: {} }); }
+      catch (e) {
+        // Two windows opening at once: the other one's update is on its way, so follow it.
+        let now = null;
+        if (e.status === 409) { try { now = await G.api("/api/desktop/update"); } catch (e2) { now = null; } }
+        if (!now || !updUnderWay(now)) { updGiveUp(e.message || String(e)); return; }
+        d = now;
+      }
+    }
+    if (!start) { updRefresh(); return; }
+    updState = d;
+    drawUpdBar(d);
+    drawUpdScreen(d);
+    updSchedule(d);
+  }
+  /* The update can't run: carry on as usual; the bar says why. */
+  function updGiveUp(reason) {
+    updForcing = false;
+    hideModal("updWindow");
+    toast("Grimoire couldn't update itself" + (reason ? ": " + String(reason).replace(/\.$/, "") : "") +
+      ". It carries on as it is and tries again the next time it opens.", "err");
+    updRefresh();
+  }
+
+  function updSchedule(d) {
+    clearTimeout(updTimer);
+    const ph = updPhase(d);
+    // Quick while an update is under way; otherwise a slow look, for a daily
+    // re-check that finds one, or an update started from another window.
+    updTimer = setTimeout(updRefresh, UPD_BUSY.includes(ph) ? 1000 : ph === "started" ? 3000 : 5 * 60 * 1000);
+  }
+  async function updRefresh() {
+    let d = null;
+    // No answer while the screen is up: the server has closed for the new version (the restart banner says so).
+    try { d = await G.api("/api/desktop/update"); } catch (e) { updSchedule(updState); return; }
+    const before = updState;
+    updState = d;
+    drawUpdBar(d);
+    if (updForcing) {
+      if (before && d.boot !== before.boot) {
+        // Grimoire has started again, on the new version: the restart banner reloads the page.
+        updForcing = false;
+        hideModal("updWindow");
+      } else if (!d.on || !d.available || !updUnderWay(d)) { updGiveUp(updWhy(d)); return; }
+      else drawUpdScreen(d);
+    }
+    updSchedule(d);
+  }
+  /* UI.boot, after the page has drawn (not awaited). */
+  async function updOnLoad() {
+    // Not during the first-time setup: the page it hands off to opens Grimoire.
+    if (!G.desktop || !G.me || location.pathname === "/setup.html") return;
+    const until = Date.now() + UPD_WAIT_MS;
+    let d = null;
+    for (;;) {
+      try { d = await G.api("/api/desktop/update"); } catch (e) { updSchedule(null); return; }
+      if (!d || !d.on || d.checked || Date.now() >= until) break;
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    // Only a fresh window on the PC itself is Grimoire opening. A window that
+    // has seen an earlier start was open across a restart (the phones switch,
+    // a restore, a crash: it reloads in use), and a tab on another device on
+    // the Wi-Fi isn't the PC: both get the bar, never an update mid-work.
+    const opening = !!(d && d.boot && d.local) && !updOpenedOn();
+    if (d && d.boot) updMarkOpened(d.boot);
+    updState = d;
+    drawUpdBar(d);
+    updSchedule(d);
+    if (!opening || !d.on || !d.available) return;
+    // Already on its way (another window opened first): follow it.
+    if (updUnderWay(d)) { updForce(false); return; }
+    // Can't run here (not the Windows app, no setup on the release): the bar says why.
+    if (!updCant(d)) updForce(true);
+  }
+
   async function boot(pageInit) {
     mountChrome();
     window.addEventListener("resize", scheduleScrollRegions);
@@ -4732,6 +4983,8 @@ window.UI = (function () {
       console.error(e);
       toast("This page hit an error: " + (e.message || e), "err", String(e.stack || ""));
     }
+    // #594: desktop Grimoire's Update available window and bar (not awaited).
+    updOnLoad().catch(e => console.error(e));
     // #455: "What's new" step cards for anything shipped since (not awaited).
     whatsNewOnLoad();
     markScrollRegions();
@@ -4945,7 +5198,7 @@ window.UI = (function () {
     enableSorting, reapplySorts, sortTable, domOrder, dataSort, sortStateOf,
     lineChart, barList,
     WMS_COLUMNS, ERP_COLUMNS, STOREFRONT_COLUMNS, rowGain,
-    renderTicketThread, whatsNew,
+    renderTicketThread, whatsNew, installDesktopUpdate,
     $
   };
 })();

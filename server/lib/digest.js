@@ -2,8 +2,10 @@
 /* Daily digest email (2026-10-08, user ask): one email per subscribed
    account, the morning after, covering that account's previous day in
    Grimoire - what they did (their audit trail), what their collection is
-   worth and what moved in it, watched cards that crossed a target (#79),
-   and what changed in the app itself (help.html's change log).
+   worth and what moved in it, the Mana Pool orders that went out (#590),
+   watched cards that crossed a target (#79), and what changed in the app
+   itself (help.html's change log). Hosted only: the desktop app sends no
+   email (desktop.js turns the job off).
 
    Subscription is ON by default for every account (the user asked for it
    "toggled on for all active users"); new accounts choose at sign-up, and
@@ -11,8 +13,8 @@
    sign-in - see unsubscribeToken()) or Settings -> Account. Stored as
    prefs.digest.unsubscribed, so "never touched" reads as subscribed.
 
-   Never sends an empty email: a day with no activity, no app changes and no
-   target hits is skipped for that account (a price wiggle alone isn't news).
+   Never sends an empty email: a day with no activity, no shipped orders, no
+   app changes and no target hits is skipped for that account (a price wiggle alone isn't news).
    Reuses mailer.send() - the same Resend account password reset uses, with
    the same limitation (README §16: until a sending domain is verified in
    Resend, mail only reaches the operator's own address). */
@@ -21,11 +23,11 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-let store, prices, audit, mailer, cards, orgs, cfg, log = () => {};
+let store, prices, audit, mailer, cards, orgs, orderShip, integrations, mpAuth, cfg, log = () => {};
 const PUBLIC_DIR = path.join(__dirname, "..", "..", "public");
 
 function init(deps) {
-  ({ store, prices, audit, mailer, cards, orgs } = deps);
+  ({ store, prices, audit, mailer, cards, orgs, orderShip, integrations, mpAuth } = deps);
   cfg = deps.cfg || {};
   if (deps.log) log = deps.log;
 }
@@ -160,15 +162,12 @@ async function activity(user, isoDate, keys) {
 /* Collection value now, and which held cards moved most since the
    previous snapshot (value-weighted: a $0.50 move on 40 copies outranks a
    $5 move on one). */
-async function collectionPicture(user, keys) {
+async function collectionPicture(user, keys, states) {
   const list = [], watchList = [];
   for (const k of keys) {
-    try {
-      const coll = await store.readCollection(k.key);
-      const st = (coll && coll.state) || {};
-      list.push(...(st.cards || []).filter(c => c && Number(c.quantity) > 0));
-      watchList.push(...(st.watchList || []));
-    } catch (e) {}
+    const st = states.get(k.key) || {};
+    list.push(...(st.cards || []).filter(c => c && Number(c.quantity) > 0));
+    watchList.push(...(st.watchList || []));
   }
   if (!list.length) return null;
   const cardsTotal = list.reduce((s, c) => s + (Number(c.quantity) || 0), 0);
@@ -214,16 +213,104 @@ async function targetHits(watchList) {
   } catch (e) { return []; }
 }
 
+/* Each key's collection state, read once per digest (a store's document can
+   be large; the collection picture and the shipped orders both need it). */
+async function readStates(keys) {
+  const out = new Map();
+  for (const k of keys) {
+    try { const coll = await store.readCollection(k.key); out.set(k.key, (coll && coll.state) || {}); }
+    catch (e) { out.set(k.key, {}); }
+  }
+  return out;
+}
+
+/* ---------- orders that went out (#590) ----------
+   The Mana Pool orders marked shipped in Grimoire on `isoDate` (the UTC day,
+   like the audit log): #397's meaning of shipped, where Mark shipped here is
+   when an order goes out and its cards leave stock. One shipped on Mana
+   Pool's own site but not yet here isn't counted; the desk flags it to
+   confirm, and so does this section (`toConfirm`).
+   Each line: order number, cards, order total, ship date and a link to the
+   order on Mana Pool. Never the buyer's name or address (owner, #590).
+   A ticket carries its order's label and total from when it was made. One
+   without them is looked up in the orders cache of whoever fetched the
+   order (orderShip.findOrder, as Mark shipped does), then asked of Mana Pool
+   itself with that account's connection, at most LIVE_LOOKUPS per digest. No
+   connection or a Mana Pool failure only leaves that figure blank: it never
+   holds up the email.
+   Personal accounts and an org's Owners and Managers get it for every store
+   they reach; Staff don't (orders and totals are the business's). */
+const LIVE_LOOKUPS = 25;
+const MP_ORDER_URL = "https://manapool.com/seller/orders/";
+const seesOrders = user => !user.orgId || user.orgRole === "owner" || user.orgRole === "manager";
+const isMpTicket = p => !!p && p.source === "manapool" && !!p.orderId;
+// What went out: each line's quantity less what was short when it was picked.
+function ticketCards(p) {
+  return (Array.isArray(p.lines) ? p.lines : []).reduce((n, l) => {
+    const short = l && l.pickedResult ? Number(l.pickedResult.shortfall) || 0 : 0;
+    return n + Math.max(0, (Number(l && l.qty) || 0) - short);
+  }, 0);
+}
+const dollars = v => v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
+const orderTotal = o => !o ? null : dollars(o.payment && o.payment.total) != null ? dollars(o.payment.total) : dollars(o.total);
+const realLabel = (label, id) => { const s = String(label || "").trim(); return s && s !== String(id) ? s : ""; };
+
+async function shippedOrders(user, isoDate, keys, states) {
+  if (!seesOrders(user)) return null;
+  const orders = [], picked = [];
+  for (const k of keys) {
+    const lists = (states.get(k.key) || {}).pickLists;
+    for (const p of Array.isArray(lists) ? lists : []) {
+      if (!isMpTicket(p)) continue;
+      if (p.status === "picked") picked.push({ key: k.key, orderId: String(p.orderId) });
+      if (p.status !== "shipped" || String(p.shippedAt || "").slice(0, 10) !== isoDate) continue;
+      orders.push({ key: k.key, store: k.store, orderId: String(p.orderId), label: realLabel(p.orderLabel, p.orderId),
+        cards: ticketCards(p), total: orderTotal({ payment: p.orderPayment }), shippedAt: String(p.shippedAt) });
+    }
+  }
+  let live = 0;
+  for (const o of orders) {
+    if (o.label && o.total != null) continue;
+    try {
+      const hit = orderShip ? await orderShip.findOrder(user, o.key, o.orderId) : null;
+      if (hit) { o.label = o.label || realLabel(hit.order.label, o.orderId); if (o.total == null) o.total = orderTotal(hit.order); }
+      if (o.label && o.total != null) continue;
+      if (!integrations || !mpAuth || live >= LIVE_LOOKUPS) continue;
+      const creds = hit && mpAuth.usable(hit.creds) ? hit.creds : await mpAuth.credsFor(user.id);
+      if (!mpAuth.usable(creds)) continue;
+      live++;
+      const fresh = await integrations.manapoolOrder(creds, o.orderId);
+      o.label = o.label || realLabel(fresh && fresh.label, o.orderId);
+      if (o.total == null) o.total = orderTotal(fresh);
+    } catch (e) { log("shipped order " + o.orderId + ": " + (e.message || e)); }
+  }
+  // Picked tickets whose order Mana Pool already has as shipped (#397): waiting to be confirmed here.
+  let toConfirm = 0;
+  if (picked.length && orderShip) {
+    const shippedThere = new Set();
+    for (const key of new Set(picked.map(p => p.key))) {
+      try { for (const id of await orderShip.shippedOrders(user, key)) shippedThere.add(String(id)); } catch (e) {}
+    }
+    toConfirm = picked.filter(p => shippedThere.has(p.orderId)).length;
+  }
+  orders.sort((a, b) => a.shippedAt.localeCompare(b.shippedAt));
+  for (const o of orders) o.url = MP_ORDER_URL + encodeURIComponent(o.orderId);
+  return { orders, toConfirm, stores: keys.filter(k => k.store).length };
+}
+
 /* Everything one account's digest says for `isoDate`, or null-worthy
    emptiness the caller uses to skip sending. */
 async function build(user, isoDate) {
   const keys = await ownerKeys(user);
-  const [act, pic] = await Promise.all([activity(user, isoDate, keys), collectionPicture(user, keys)]);
+  const states = await readStates(keys);
+  const [act, pic, shipped] = await Promise.all([
+    activity(user, isoDate, keys), collectionPicture(user, keys, states), shippedOrders(user, isoDate, keys, states)
+  ]);
   const hits = pic ? await targetHits(pic.watchList) : [];
   const changes = appChanges(isoDate);
   return {
-    user, date: isoDate, activity: act, collection: pic, hits, changes,
-    newsworthy: act.total > 0 || changes.length > 0 || hits.length > 0
+    user, date: isoDate, activity: act, collection: pic, hits, changes, shipped,
+    newsworthy: act.total > 0 || changes.length > 0 || hits.length > 0 || !!(shipped && shipped.orders.length)
   };
 }
 
@@ -245,6 +332,20 @@ function describeEntry(e) {
   const verb = (VERB[e.action] || e.action || "").replace(/ changes$| updates$/, "");
   return (verb + " " + (q ? q + "× " : "") + e.name + where + (!q && e.note ? " — " + e.note : "")).trim();
 }
+
+/* The shipped-orders section's wording (#590), shared by both renderings. */
+const shortDate = iso => changelogLabel(String(iso).slice(0, 10)).replace(/, \d+$/, "");   // "Dec 23"
+const shippedTitle = d => "Orders that went out " + (d.date === yesterdayUtc() ? "yesterday" : "on " + shortDate(d.date));
+const orderNo = o => o.label || (o.orderId.length > 12 ? o.orderId.slice(0, 8) + "…" : o.orderId);
+const plural = (n, one, many) => n.toLocaleString("en-US") + " " + (n === 1 ? one : many);
+function shippedSummary(s) {
+  const cardsOut = s.orders.reduce((n, o) => n + o.cards, 0);
+  const known = s.orders.filter(o => o.total != null);
+  return plural(s.orders.length, "order", "orders") + " · " + plural(cardsOut, "card", "cards") +
+    (known.length ? " · " + money(known.reduce((n, o) => n + o.total, 0)) + (known.length < s.orders.length ? " (where known)" : "") : "");
+}
+const toConfirmLine = n => plural(n, "more order shows", "more orders show") + " as shipped on Mana Pool but " +
+  (n === 1 ? "isn't" : "aren't") + " marked shipped in Grimoire yet; " + (n === 1 ? "its cards are" : "their cards are") + " still on stock until you confirm.";
 
 /* Email-safe HTML: tables + inline styles only (no stylesheet, no web
    fonts, no SVG - mail clients strip all three), in the app's industrial
@@ -277,6 +378,26 @@ function renderHtml(d) {
           '<td style="padding:5px 0;border-top:1px solid ' + C.line + ';text-align:right;' + mono + 'font-size:13px;color:' +
           (m.move >= 0 ? C.pos : C.neg) + ';">' + (m.move >= 0 ? "▲ " : "▼ ") + signed(m.move) + "</td></tr>").join("") + "</table>"));
     }
+  }
+
+  const s = d.shipped;
+  if (s && (s.orders.length || s.toConfirm)) {
+    rows.push(h2(esc(shippedTitle(d))));
+    const cell = "padding:5px 8px 5px 0;border-top:1px solid " + C.line + ";";
+    const num = cell + "text-align:right;" + mono + "font-size:13px;";
+    const head = "padding:0 8px 4px 0;" + mono + "font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:" + C.muted + ";";
+    if (s.orders.length) {
+      rows.push(para('<p style="margin:0 0 6px;">' + esc(shippedSummary(s)) + "</p>" +
+        '<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;">' +
+        '<tr><td style="' + head + '">Order</td><td style="' + head + 'text-align:right;">Cards</td><td style="' + head +
+        'text-align:right;">Total</td><td style="' + head + 'text-align:right;">Shipped</td></tr>' +
+        s.orders.map(o => '<tr><td style="' + cell + '"><a href="' + esc(o.url) + '" style="color:' + C.orange + ';' + mono + 'font-size:13px;">' +
+          esc(orderNo(o)) + "</a>" + (s.stores > 1 && o.store ? ' <span style="color:' + C.muted + ';font-size:12px;">' + esc(o.store) + "</span>" : "") +
+          '</td><td style="' + num + '">' + o.cards.toLocaleString("en-US") + '</td><td style="' + num + '">' + money(o.total) +
+          '</td><td style="' + num + 'color:' + C.muted + ';">' + esc(shortDate(o.shippedAt)) + "</td></tr>").join("") + "</table>"));
+    }
+    if (s.toConfirm) rows.push(para('<p style="margin:8px 0 0;color:' + C.muted + ';">' + esc(toConfirmLine(s.toConfirm)) + "</p>"));
+    rows.push(para('<a href="' + esc(base) + '/lists.html#tab=pick" style="color:' + C.orange + ';font-size:13px;">Open the Pick list</a>'));
   }
 
   if (d.hits.length) {
@@ -335,6 +456,17 @@ function renderText(d) {
     L.push(c.stores.length ? c.stores.join(", ").toUpperCase() : "YOUR COLLECTION", "  " + c.cards + " cards, market value " + money(c.value) +
       (c.valueDelta == null ? "" : " (" + signed(c.valueDelta) + " since last snapshot)"));
     for (const m of c.movers) L.push("  " + (m.move >= 0 ? "+" : "-") + " " + m.name + " x" + m.qty + "  " + signed(m.move));
+    L.push("");
+  }
+  const s = d.shipped;
+  if (s && (s.orders.length || s.toConfirm)) {
+    L.push(shippedTitle(d).toUpperCase());
+    if (s.orders.length) L.push("  " + shippedSummary(s));
+    for (const o of s.orders) {
+      L.push("  " + orderNo(o) + (s.stores > 1 && o.store ? " (" + o.store + ")" : "") + "  " + plural(o.cards, "card", "cards") + "  " +
+        money(o.total) + "  shipped " + shortDate(o.shippedAt) + "  " + o.url);
+    }
+    if (s.toConfirm) L.push("  " + toConfirmLine(s.toConfirm));
     L.push("");
   }
   if (d.hits.length) {

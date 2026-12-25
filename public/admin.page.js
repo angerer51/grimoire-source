@@ -787,9 +787,11 @@
   }
 
   /* ============================== Updates (desktop, #523) ==============================
-     Once a day the server asks GitHub for the public repo's latest release.
-     Update downloads its setup, checks it against the release's checksum and
-     opens it; the setup closes Grimoire (pages save) and keeps the data. */
+     Each time it starts and once a day, the server asks GitHub for the public
+     repo's latest release. Update downloads its setup, checks it against the
+     release's checksum and runs it with no clicks: it closes Grimoire (pages
+     save), keeps the data and opens Grimoire again. Grimoire also does this by
+     itself each time it opens with a newer version out (#594, ui.js). */
   let updatesPoll = null;
   const mbOf = n => (Number(n || 0) / 1048576).toFixed(1);
   function renderUpdates(d) {
@@ -806,17 +808,18 @@
       text = inst.phase === "downloading" ? "Downloading the new version: " + mbOf(inst.got) + " of " + mbOf(inst.total) + " MB…"
         : inst.phase === "checking" ? "Checking the download against the release's checksum…" : "Opening the setup…";
     } else if (inst && inst.phase === "started") {
-      title = "The Grimoire setup is open";
-      text = "Press Update in the setup window. Grimoire saves your work and closes, the setup puts version " + inst.version +
-        " in, and your data stays as it is. Then leave Open Grimoire now ticked and press Finish.";
+      title = "Updating to version " + inst.version;
+      text = "The setup is putting the new version in. Grimoire saves your work, closes, and opens again by itself in about a minute. " +
+        "Your data stays as it is.";
     } else if (d.available) {
       title = (d.needed ? "Update needed: version " : "Version ") + v + " is available";
       text = (d.needed ? "The data feed has moved to a newer format that this version can't read, so card data and prices stay as they are until you update. "
         : "You have version " + d.current + ". ") +
-        (d.canInstall ? "Updating keeps all your data." : "This copy wasn't installed with the Windows setup, so get the new version from its release page.");
+        (d.canInstall ? "Grimoire updates itself the next time it opens, or press Update now. Updating keeps all your data."
+          : "This copy wasn't installed with the Windows setup, so get the new version from its release page.");
       showGo = d.canInstall && d.latest.setup;
       showPage = !showGo;
-      if (d.canInstall && !d.latest.setup) text = "Its Windows setup isn't up yet. Check again in a little while.";
+      if (d.canInstall && !d.latest.setup) text = "Its Windows setup isn't up yet. Grimoire tries again the next time it opens, or check again in a little while.";
     } else if (d.needed) {
       title = "Update needed";
       text = "The data feed has moved to a newer format that this version can't read, so card data and prices stay as they are until you update. " +
@@ -841,7 +844,7 @@
     else if (!d.on) UI.setStatus("updatesStatus", "Update checks are off: Grimoire doesn't contact GitHub.", "");
     else if (d.error) UI.setStatus("updatesStatus", "Last check failed: " + d.error + ". It tries again tomorrow.", "err");
     else if (d.checkedAt) UI.setStatus("updatesStatus", "Last checked " + when(d.checkedAt) + "." + (d.available ? "" : " You have the newest version, " + d.current + "."), "ok");
-    else UI.setStatus("updatesStatus", "Not checked yet: Grimoire checks a minute after it starts, then once a day.", "");
+    else UI.setStatus("updatesStatus", "Not checked yet: Grimoire checks each time it opens, then once a day.", "");
     // While the setup is open, a slower look: if it closes without updating,
     // Update comes back (#561).
     if (busy || d.checking) updatesPoll = setTimeout(loadUpdates, 1000);
@@ -855,8 +858,8 @@
     const box = $("updatesOn");
     const on = box.checked;
     const ok = await UI.confirmDialog(on
-      ? "Once a day Grimoire asks GitHub whether a newer version is out. Nothing about you or your shop is sent."
-      : "Grimoire stops asking GitHub for new versions, so you won't hear about updates, including one the data feed needs. You can still download a new version yourself.",
+      ? "Each time it opens, and once a day while it runs, Grimoire asks GitHub whether a newer version is out. When one is, Grimoire updates itself as it opens. Nothing about you or your shop is sent."
+      : "Grimoire stops asking GitHub for new versions, so it won't update itself or tell you about updates, including one the data feed needs. You can still download a new version yourself.",
       { title: on ? "Check for updates?" : "Turn update checks off?", okLabel: on ? "Check for updates" : "Turn them off" });
     if (!ok) { box.checked = !on; return; }
     box.disabled = true;
@@ -872,13 +875,12 @@
   }
   async function startUpdate() {
     const v = $("updateGoLabel").textContent.replace(/^Update to /, "");
-    const ok = await UI.confirmDialog("Grimoire downloads version " + v + " from GitHub, checks it against the release's checksum and opens its setup. " +
-      "When you press Update there, Grimoire saves your work and closes for a minute while the new version goes in. Your data stays as it is.",
-      { title: "Update to version " + v + "?", okLabel: "Download and update" });
-    if (!ok) return;
+    // #594: the same confirm and install as the Update available window and bar (ui.js).
     $("updateGo").disabled = true;
-    try { renderUpdates(await G.api("/api/admin/desktop/updates/install", { method: "POST", body: {} })); }
-    catch (e) { UI.setStatus("updatesStatus", e.message, "err"); $("updateGo").disabled = false; }
+    try {
+      const d = await UI.installDesktopUpdate(v);
+      if (d) renderUpdates(d); else $("updateGo").disabled = false;
+    } catch (e) { UI.setStatus("updatesStatus", e.message, "err"); $("updateGo").disabled = false; }
   }
 
   async function loadRestartStatus() {

@@ -564,7 +564,7 @@
         <li id="movers-details"><b>Movers extras</b>: the <b>Portfolio</b> tab's line (it has its own <b>Vendor</b> and <b>Range</b> picks; Vendor is the same setting as on the Movers tab) prices today's quantities at each past date, so it shows how value moved, not what you held. <b>Today's top picks</b> ignore your filters, show each card on one line at most, and skip trends of more than 1,000% (almost always a one-off repricing or bad price data). <b>Explore</b> lets you pick a category and sort any column.</li>
         <li id="movers-backed-rises"><b>Rises backed by selling</b>: in the <b>Signal</b> menu on Movers, choose <b>price up and selling faster than usual</b> to keep only cards whose price rose and that carry the <b>SELLING FAST</b> mark in the <b>Sold 7d</b> column, so you can tell a rise with real buying behind it from one on a thin market. It looks at price rises only (it doesn't check for a golden cross). It needs about two weeks of Manapool sales history to compare paces; until then the table is empty and says it's too early.</li>
         <li id="movers-golden-cross"><b>Golden cross</b> (Worth a look today): a card whose 30-day price line (MA30) has just moved above its 60-day line (MA60), a sign the price has started climbing. The list shows every card in the catalog that crossed in the last few days you choose (7 to start, up to 30) and is still above, with the day it crossed. <b>At least N% above</b> (5 to start) hides crosses where the 30-day line is only a hair above the 60-day one; 0 shows them all. Cards you own show their quantity; tick <b>Show only mine</b> to see just those. Cards under $1 are left out. The <b>Golden cross</b> line in Today's top picks is a steady climber: its price rose over several days rather than in one jump, and is still near its recent high.</li>
-        <li><b>Daily digest email</b>: a morning summary of your previous day. Turn it off in <a href="#account">your account</a>.</li>
+        <li><b>Daily digest email</b>: a morning summary of your previous day, including the Mana Pool orders that went out. Turn it off in <a href="#account">your account</a>.</li>
         <li id="stats"><b>Statistics</b>: breakdowns by location, set, color, rarity, type, price band, finish and language, plus spend versus current value per receipt. Scope it with a query, or leave it blank for everything.</li>
         <li id="stats-collector"><b>Collector view</b> (Statistics): the share of each set's card names you own. A copy from that set counts; the same name from another set doesn't.</li>
         <li id="stats-sold"><b>Sold vs market price</b> (Statistics): what each printing sold for on real orders against today's market price. Only printings with a real sale appear. It compares by set, number and finish, not language.</li>
@@ -700,12 +700,12 @@
       <p>To turn it off, untick <b>Get card data and prices from Grimoire's data feed</b> under <b>Admin → System</b>. Grimoire then stops contacting grimoire-tracker.com and gets card data straight from Scryfall instead. Its price history then holds only Scryfall's TCGplayer prices, from that day on, and <b>Selling fast</b> stops updating. Tick it again to go back.</p>
       <p>If Grimoire says the data feed has moved to a newer format, update Grimoire: until then card data and prices stay as they were.</p>
       <h3 id="desktop-updates">Updates (Grimoire on your own computer)</h3>
-      <p>Once a day the desktop version asks GitHub, where Grimoire's code is published, whether a newer version is out. That question is all it sends: no account, no ID, nothing about you, your shop or how you use Grimoire (like any website, GitHub sees your internet address). When there is one, <b>Admin → System → Updates</b> says <b>Version … is available</b>, and administrators see it at the top of <b>Settings</b> too. If the <a href="#desktop-feed">data feed</a> needs a newer version, it says <b>Update needed</b> and looks for one again within the hour.</p>
+      <p>Each time it opens, and once a day while it runs, the desktop version asks GitHub, where Grimoire's code is published, whether a newer version is out. That question is all it sends: no account, no ID, nothing about you, your shop or how you use Grimoire (like any website, GitHub sees your internet address). When there is one, <b>Grimoire updates itself as it opens</b>, whoever opens it, with nothing to press:</p>
       <ol>
-        <li>Press <b>Update to …</b> under <b>Admin → System → Updates</b>. Grimoire downloads the new version's setup and checks it against the checksum published with it. If they don't match, nothing is run.</li>
-        <li>The Grimoire setup opens. Press <b>Update</b> there. Grimoire saves your work and closes, and the setup puts the new version in. Your data, settings and logins stay exactly as they are.</li>
-        <li>Leave <b>Open Grimoire now</b> ticked and press <b>Finish</b>. Settings shows the new version number.</li>
+        <li><b>Updating Grimoire to version …</b> covers the page. Grimoire downloads the new version's setup and checks it against the checksum published with it. If they don't match, nothing is run.</li>
+        <li>The setup saves your work, closes Grimoire, puts the new version in and opens Grimoire again, in about a minute. Your data, settings and logins stay exactly as they are.</li>
       </ol>
+      <p>Opening Grimoire means opening its window on the computer it runs on (from the Start menu, the desktop shortcut or the tray icon). Moving between pages doesn't count, nor does a page coming back after Grimoire restarts, nor Grimoire on a phone or another computer on the shop's Wi-Fi, so an update never starts in the middle of anyone's work. A new version that comes out while Grimoire is open shows an orange <b>UPDATE AVAILABLE</b> bar across the top of every page instead, with no close button; administrators can press <b>Update now</b> there (or <b>Update to …</b> under <b>Admin → System → Updates</b>), and otherwise it updates the next time it opens. If the update can't run (no internet, the download doesn't check out, the setup closes early), Grimoire opens as usual, the bar says why, and it tries again the next time it opens. If the <a href="#desktop-feed">data feed</a> needs a newer version, the bar is red and says <b>Update needed</b>, and Grimoire looks for one again within the hour.</p>
       <p>A copy of Grimoire run without the Windows setup (with Node, on a Mac or Linux) shows a link to the new version's release page instead. <b>Check now</b> asks straight away. To stop the checks, untick <b>Check for new versions of Grimoire</b>: Grimoire then doesn't contact GitHub at all, and you can still download a new version yourself from the release page.</p>
       <h3 id="desktop-recovery">Forgot your password? (Grimoire on your own computer)</h3>
       <p>The desktop version sends no email, so there's no reset link. Instead:</p>
@@ -992,6 +992,20 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.25-02</span><span class="ce-date">Dec 25, 2026</span></div>
+      <ul>
+        <li>New: the <b>daily digest</b> email lists the Mana Pool orders that went out the day before: each order's number (linked to it on Mana Pool), how many cards, the order total and the ship date. It also says when Mana Pool shows an order as shipped that isn't marked shipped in Grimoire yet. No buyer names or addresses.</li>
+      </ul>
+    </div>
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.25-01</span><span class="ce-date">Dec 25, 2026</span></div>
+      <ul>
+        <li>Changed: Grimoire on your own computer now updates itself when it opens. If a newer version is out, <b>Updating Grimoire to version …</b> covers the page, and Grimoire downloads and checks the new version, saves your work, puts it in and opens again by itself, with nothing to press. It works the same whoever opens it, so staff don't need an administrator.</li>
+        <li>Changed: an update never starts in the middle of your work: only opening Grimoire's window on the computer it runs on starts one, never a phone or another computer on the shop's Wi-Fi. A new version that comes out while Grimoire is open shows an orange <b>UPDATE AVAILABLE</b> bar across the top of every page until the next time it opens; administrators can press <b>Update now</b> there. If an update can't run (no internet, for example), Grimoire opens as usual, the bar says why, and it tries again next time.</li>
+        <li>Changed: when card data and prices are frozen until you update, the bar turns red. The note at the top of <b>Settings</b> is gone, since the bar replaces it.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.23-02</span><span class="ce-date">Dec 23, 2026</span></div>
       <ul>
