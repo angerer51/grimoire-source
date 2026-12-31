@@ -248,3 +248,41 @@ test("#185: a server that names no owner: no owner is sent, as before", async ()
   await clickRestore(page);
   assert.deepEqual(page.net.find(r => r.url === "/api/collection/restore").body, { rev: 2 });
 });
+
+/* #591: the desktop app's daily digest switch in Settings → Account. */
+async function openDigest(answer, desktop) {
+  const base = routesFor(Object.assign(ME(null), { desktop: desktop !== false }));
+  const opened = [];
+  const page = loadPage("settings.page.js", { routes: (url, init, body) =>
+    url.startsWith("/api/digest/app") ? (typeof answer === "function" ? answer(url, init, body) : answer) : base(url, init, body),
+  ui: { ensureModal: () => null } });
+  page.sandbox.GDigest = { open: v => opened.push(v) };
+  page.opened = opened;
+  await page.G.load();
+  await page.boot();
+  await settle(5);
+  return page;
+}
+
+test("#591: the switch shows the saved choice and saves at once; Open the last digest only when there is one", async () => {
+  const page = await openDigest((url, init, body) => url === "/api/digest/app?last=1" ? { digest: { date: "2026-12-23" } }
+    : init && init.method === "POST" ? { on: body.on } : { on: false, last: "2026-12-23" });
+  assert.equal(page.$("digestAppOn").checked, false, "off unless switched on");
+  assert.equal(page.$("digestAppLast").hidden, false);
+  page.$("digestAppOn").checked = true;
+  await page.$("digestAppOn").fire("change");
+  await settle(5);
+  assert.deepEqual(page.net.filter(n => n.url === "/api/digest/app" && n.method === "POST").map(n => n.body), [{ on: true }]);
+  await page.$("digestAppLast").fire("click");
+  await settle(20);
+  assert.deepEqual(page.opened.map(v => v.date), ["2026-12-23"], "the whole digest opens in its window ");
+
+  const none = await openDigest({ on: true, last: null });
+  assert.equal(none.$("digestAppOn").checked, true);
+  assert.equal(none.$("digestAppLast").hidden, true, "nothing to reopen yet");
+});
+
+test("#591: the website never asks for the desktop digest", async () => {
+  const page = await openDigest({ on: true }, false);
+  assert.equal(page.net.some(n => n.url.startsWith("/api/digest/app")), false);
+});

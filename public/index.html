@@ -25,6 +25,16 @@
   </div>
   <p id="sinceLast" class="since-last" hidden></p>
 
+  <section id="secDigest" class="dg-card" data-desktop-only hidden aria-labelledby="dgTitle">
+    <div class="sec-head"><h2 id="dgTitle">Yesterday</h2>
+      <div class="toolbar">
+        <button type="button" id="dgOpen" class="small">See the whole digest</button>
+        <button type="button" id="dgHide" class="small ghost">Hide until tomorrow</button>
+      </div>
+    </div>
+    <div class="dg-split" id="dgBody"></div>
+  </section>
+
   <section id="secThingsToDo" hidden>
     <div class="sec-head"><h2>Things to do</h2></div>
     <div id="alerts"></div>
@@ -46,6 +56,7 @@
 <script src="/js/core.js"></script>
 <script src="/js/glossary.js"></script>
 <script src="/js/ui.js"></script>
+<script src="/js/digestView.js"></script>
 <script src="/index.page.js"></script>
 </body>
 </html>

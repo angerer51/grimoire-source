@@ -13,7 +13,11 @@
    A ticket's lines are the order's lines merged by printing (core.js
    orderPickItems), so each order line takes its share of its ticket line's
    pulls in turn. Sized for a big collection: the stacks are indexed once
-   per collection, not scanned per line. */
+   per collection, not scanned per line.
+   #600: a picked or shipped ticket also says how many of each order line
+   it was short (line.pickedResult.shortfall), shared out the same way: the
+   copies it did find go to the order's lines in turn, so the short lands on
+   the last of them. An open ticket hasn't been short yet. */
 
 const kiosk = require("./kiosk");
 const { availableQty, normNum } = kiosk;
@@ -28,8 +32,9 @@ function ticketOf(lists, orderId) {
   return mine.find(p => p.status === "open") || mine.filter(p => p.status !== "open").pop() || null;
 }
 
-/* finder(state) -> (order -> { ticket, bins } | {}), bins being per order
-   line [{ name, seq, qty }]. */
+/* finder(state) -> (order -> { ticket, bins, shorts } | {}), bins being per
+   order line [{ name, seq, qty }], shorts per order line the copies its
+   ticket was short (all 0 on an open ticket). */
 function finder(state) {
   const lists = Array.isArray(state && state.pickLists) ? state.pickLists : [];
   if (!lists.length) return () => ({});
@@ -83,8 +88,14 @@ function finder(state) {
     const p = order && ticketOf(lists, order.id);
     if (!p) return {};
     const pool = new Map();   // line key -> [{ locationId, qty }] still to hand out
+    const found = new Map();  // line key -> copies a picked ticket found, still to hand out (#600)
     for (const it of Array.isArray(p.lines) ? p.lines : []) {
       if (!it) continue;
+      if (p.status !== "open") {
+        const short = Math.max(0, Number(it.pickedResult && it.pickedResult.shortfall) || 0);
+        const fk = lineKey(it);
+        found.set(fk, (found.get(fk) || 0) + Math.max(0, (Number(it.qty) || 0) - short));
+      }
       const pulls = p.status === "open" ? allocate(p, it)
         : ((it.pickedResult && Array.isArray(it.pickedResult.pulls)) ? it.pickedResult.pulls : []).map(x => ({ locationId: x.locationId, qty: Number(x.qty) || 0 }));
       const k = lineKey(it);
@@ -108,7 +119,16 @@ function finder(state) {
       }
       return out;
     });
-    return { ticket: String(p.id || ""), bins };
+    const shorts = (order.lines || []).map(l => {
+      const k = lineKey(l);
+      // Not on the ticket at all: nothing to say, never a made-up short.
+      if (p.status === "open" || !found.has(k)) return 0;
+      const want = Number(l && l.qty) || 0;
+      const got = Math.min(want, Math.max(0, found.get(k) || 0));
+      found.set(k, (found.get(k) || 0) - got);
+      return want - got;
+    });
+    return { ticket: String(p.id || ""), bins, shorts };
   };
 }
 

@@ -36,7 +36,7 @@ async function open(opts) {
     if (url.startsWith("/api/audit?")) return o.audit ? o.audit() : { entries: [], total: null };
     return {};
   };
-  const page = loadPage("index.page.js", { routes });
+  const page = loadPage("index.page.js", { routes, scripts: ["js/digestView.js"] });
   page.went = [];
   page.ui.go = url => { page.went.push(url); return Promise.resolve(true); };
   await page.G.load();
@@ -162,4 +162,63 @@ test("#331: Check a price picks the card name first, then lists that card's prin
   assert.match(html, /#12</);
   assert.match(html, /#412</, "look-alike rows are told apart by collector number");
   assert.ok(html.indexOf("Lorwyn") < html.indexOf("Commander 2021"), "newest first");
+});
+
+/* #591: the desktop app's daily digest leads the Dashboard on a day with one. */
+const DIGEST = {
+  date: "2026-12-23", longDate: "Wednesday, December 23",
+  collection: { title: "Your collection", cards: 18402, value: 24118.4, valueDelta: 86.2, movers: [] },
+  shipped: { summary: "1 order · 7 cards · $64.20", toConfirm: "1 more order shows as shipped on Mana Pool but isn't marked shipped in Grimoire yet; its cards are still on stock until you confirm.",
+    orders: [{ orderId: "uuid-1", number: "MP-50241", store: "", cards: 7, total: 64.2, shipped: "Dec 23" }] },
+  hits: [{ name: "Ragavan, Nimble Pilferer", set: "mh2", collector: "138", lang: "en", finish: "nonfoil", now: 48.1, target: 50, dir: "below" }],
+  activity: { total: 2, groups: [{ label: "Received", cards: 42, entries: 2 }], recent: [{ text: "Added 2× Sol Ring → Box 1", card: { name: "Sol Ring" } }], more: 1 },
+  changes: [{ version: "2026.12.23-02", items: ["Picked cards wait in <b>PICK</b> until the order ships."] }]
+};
+async function openDesk(digestAnswer, desktop) {
+  const asked = [];
+  const page = await open({ extraRoutes: url => {
+    if (url === "/api/auth/me") return Object.assign(ME({}), { desktop: desktop !== false });
+    if (url.startsWith("/api/digest/app")) { asked.push(url); return digestAnswer; }
+    return undefined;
+  } });
+  page.asked = asked;
+  return page;
+}
+
+test("#591: on a day with a digest, the Yesterday section leads with the short version", async () => {
+  assert.match(HTML, /<section id="secDigest" class="dg-card" data-desktop-only hidden[^>]*>[\s\S]*<section id="secThingsToDo"/, "above Things to do, desktop only");
+  assert.match(HTML, /<script src="\/js\/digestView\.js"><\/script>\s*<script src="\/index\.page\.js">/);
+  const page = await openDesk({ on: true, date: "2026-12-23", digest: DIGEST, hidden: false, last: "2026-12-23" });
+  assert.equal(page.$("secDigest").hidden, false);
+  assert.equal(page.$("dgTitle").textContent, "Yesterday · Wed, Dec 23");
+  const body = page.$("dgBody").innerHTML;
+  assert.match(body, /Your collection[\s\S]*18,402[\s\S]*\$24,118\.40[\s\S]*▲ \+\$86\.20/);
+  assert.match(body, /Orders that went out on Dec 23|Orders that went out yesterday/);
+  assert.match(body, /<b>1 order · 7 cards · \$64\.20<\/b>/);
+  assert.match(body, /href="\/lists\.html\?order=uuid-1">MP-50241<\/a>/, "the order number opens the order in Grimoire");
+  assert.match(body, /Open the Pick list/);
+  assert.doesNotMatch(body, /1 more order shows/, "the card keeps it short; the whole digest says it");
+  assert.match(body, /Ragavan, Nimble Pilferer<\/b> is \$48\.10 — your target was ≤ \$50\.00/);
+  assert.match(body, /<b>Received<\/b> 42 cards · 2 entries/);
+  assert.doesNotMatch(body, /Sol Ring/, "the audit lines are for the whole digest");
+  assert.match(body, /Version 2026\.12\.23-02: Picked cards wait in <b>PICK<\/b>/);
+});
+
+test("#591: Hide until tomorrow puts it away for that day", async () => {
+  const page = await openDesk({ on: true, date: "2026-12-23", digest: DIGEST, hidden: false, last: "2026-12-23" });
+  await page.$("dgHide").fire("click");
+  await settle(5);
+  const post = page.net.find(n => n.url === "/api/digest/app" && n.method === "POST");
+  assert.deepEqual(post && post.body, { hide: "2026-12-23" });
+  assert.equal(page.$("secDigest").hidden, true);
+});
+
+test("#591: no digest (off, quiet day, hidden) or the website: no section", async () => {
+  let page = await openDesk({ on: false, date: "2026-12-23", digest: null, hidden: false, last: null });
+  assert.equal(page.$("secDigest").hidden, true);
+  page = await openDesk({ __status: 500, error: "boom" });
+  assert.equal(page.$("secDigest").hidden, true, "an error is no section, not a broken one");
+  page = await openDesk({ on: true, digest: DIGEST }, false);
+  assert.equal(page.$("secDigest").hidden, true);
+  assert.deepEqual(page.asked, [], "the website never asks");
 });

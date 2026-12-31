@@ -55,8 +55,9 @@ const SHELL = [
 // pages call into, so a stale copy next to fresh pages is the same mismatch.
 // Every shared /js/*.js is listed here; only /js/vendor/* libs aren't.
 // tradeRecord.js (#335) is new and not in SHELL, so CACHE_NAME stays.
+// So is digestView.js (#591, the desktop app's daily digest on the Dashboard and in Settings).
 const NETWORK_FIRST = new Set(["/js/core.js", "/js/ui.js", "/js/priceRuleEngine.js", "/js/shipCost.js", "/js/moversPicks.js",
-  "/js/tradeCompose.js", "/js/tradeRecord.js", "/js/glossary.js", "/css/app.css", "/icons/sprite.svg", "/rf/rf.css"]);
+  "/js/tradeCompose.js", "/js/tradeRecord.js", "/js/digestView.js", "/js/glossary.js", "/css/app.css", "/icons/sprite.svg", "/rf/rf.css"]);
 const isNetworkFirst = path => NETWORK_FIRST.has(path) || /^\/(?:rf\/)?[^/]+\.page\.js$/.test(path);
 
 /* Warehouse Mode is live-only (owner, 2026-10-31): opened with no signal it says

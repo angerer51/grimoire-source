@@ -4,8 +4,9 @@
    Grimoire - what they did (their audit trail), what their collection is
    worth and what moved in it, the Mana Pool orders that went out (#590),
    watched cards that crossed a target (#79), and what changed in the app
-   itself (help.html's change log). Hosted only: the desktop app sends no
-   email (desktop.js turns the job off).
+   itself (help.html's change log). The email is hosted only: the desktop
+   app sends no email (desktop.js turns the job off) and shows the same
+   digest in the app instead, if switched on (#591, "in the desktop app" below).
 
    Subscription is ON by default for every account (the user asked for it
    "toggled on for all active users"); new accounts choose at sign-up, and
@@ -69,6 +70,15 @@ function yesterdayUtc(now) {
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 }
+// The desktop app (#591) counts by the PC's own calendar day instead.
+const localYmd = ms => {
+  const d = new Date(ms);
+  if (isNaN(d)) return "";
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+};
+const addUtcDays = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86400e3).toISOString().slice(0, 10);
+// The calendar day a timestamp falls on: UTC (the email), or the PC's (opts.localDay).
+const dayOf = (ts, local) => local ? localYmd(Date.parse(ts)) : String(ts || "").slice(0, 10);
 // help.html's change log labels entries like "Oct 8, 2026".
 function changelogLabel(isoDate) {
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -138,13 +148,15 @@ async function ownerKeys(user) {
 /* The account's own audit entries for `isoDate`. A Store's log is shared
    by everyone working in it, so only this account's own entries
    (byUserId) count as "what you did". */
-async function activity(user, isoDate, keys) {
-  const range = { from: isoDate, to: isoDate, limit: 20000 };
+async function activity(user, isoDate, keys, local) {
+  // Audit day files are UTC days; a local day spans parts of the UTC days either side.
+  const range = local ? { from: addUtcDays(isoDate, -1), to: addUtcDays(isoDate, 1), limit: 20000 } : { from: isoDate, to: isoDate, limit: 20000 };
   const entries = [];
   for (const k of keys) {
     try {
       const r = await audit.query(k.key, range);
-      entries.push(...(k.store ? r.entries.filter(e => e.byUserId === user.id).map(e => Object.assign({ store: k.store }, e)) : r.entries));
+      const rows = local ? r.entries.filter(e => dayOf(e.ts, true) === isoDate) : r.entries;
+      entries.push(...(k.store ? rows.filter(e => e.byUserId === user.id).map(e => Object.assign({ store: k.store }, e)) : rows));
     } catch (e) {}
   }
   entries.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
@@ -187,7 +199,8 @@ async function collectionPicture(user, keys, states) {
     if (!w.error) {
       const rows = (w.rows || []).map(r => {
         const o = owned.get(r.key + "|" + r.finish);
-        return o && r.delta != null ? { name: o.name, qty: o.qty, now: r.now, delta: r.delta, pct: r.pct, move: r.delta * o.qty } : null;
+        return o && r.delta != null ? { name: o.name, qty: o.qty, now: r.now, delta: r.delta, pct: r.pct, move: r.delta * o.qty,
+          set: o.set, collector: o.collector, lang: o.lang, finish: o.finish } : null;
       }).filter(Boolean);
       // null (shown as "—"), not $0.00, when nothing held has two days of prices yet.
       valueDelta = rows.length ? rows.reduce((s, r) => s + r.move, 0) : null;
@@ -208,7 +221,8 @@ async function targetHits(watchList) {
       const r = byKey.get(cards.printKey(x.set, x.collector, x.lang || "en") + "|" + (x.finish || "nonfoil"));
       const now = r ? r.now : null;
       const hit = now != null && (x.targetDir === "above" ? now >= x.target : now <= x.target);
-      return hit ? { name: x.name, now, target: x.target, dir: x.targetDir === "above" ? "above" : "below" } : null;
+      return hit ? { name: x.name, now, target: x.target, dir: x.targetDir === "above" ? "above" : "below",
+        set: x.set, collector: x.collector, lang: x.lang || "en", finish: x.finish || "nonfoil" } : null;
     }).filter(Boolean);
   } catch (e) { return []; }
 }
@@ -255,7 +269,7 @@ const dollars = v => v == null || v === "" || !Number.isFinite(Number(v)) ? null
 const orderTotal = o => !o ? null : dollars(o.payment && o.payment.total) != null ? dollars(o.payment.total) : dollars(o.total);
 const realLabel = (label, id) => { const s = String(label || "").trim(); return s && s !== String(id) ? s : ""; };
 
-async function shippedOrders(user, isoDate, keys, states) {
+async function shippedOrders(user, isoDate, keys, states, local) {
   if (!seesOrders(user)) return null;
   const orders = [], picked = [];
   for (const k of keys) {
@@ -263,7 +277,7 @@ async function shippedOrders(user, isoDate, keys, states) {
     for (const p of Array.isArray(lists) ? lists : []) {
       if (!isMpTicket(p)) continue;
       if (p.status === "picked") picked.push({ key: k.key, orderId: String(p.orderId) });
-      if (p.status !== "shipped" || String(p.shippedAt || "").slice(0, 10) !== isoDate) continue;
+      if (p.status !== "shipped" || dayOf(p.shippedAt, local) !== isoDate) continue;
       orders.push({ key: k.key, store: k.store, orderId: String(p.orderId), label: realLabel(p.orderLabel, p.orderId),
         cards: ticketCards(p), total: orderTotal({ payment: p.orderPayment }), shippedAt: String(p.shippedAt) });
     }
@@ -299,12 +313,15 @@ async function shippedOrders(user, isoDate, keys, states) {
 }
 
 /* Everything one account's digest says for `isoDate`, or null-worthy
-   emptiness the caller uses to skip sending. */
-async function build(user, isoDate) {
+   emptiness the caller uses to skip sending. isoDate is a UTC day (the
+   email); opts.localDay makes it the PC's own calendar day (the desktop
+   app, #591), so evening work lands on the day it was done. */
+async function build(user, isoDate, opts) {
+  const local = !!(opts && opts.localDay);
   const keys = await ownerKeys(user);
   const states = await readStates(keys);
   const [act, pic, shipped] = await Promise.all([
-    activity(user, isoDate, keys), collectionPicture(user, keys, states), shippedOrders(user, isoDate, keys, states)
+    activity(user, isoDate, keys, local), collectionPicture(user, keys, states), shippedOrders(user, isoDate, keys, states, local)
   ]);
   const hits = pic ? await targetHits(pic.watchList) : [];
   const changes = appChanges(isoDate);
@@ -488,6 +505,118 @@ function renderText(d) {
   return L.join("\n");
 }
 
+/* ---------- in the desktop app (#591) ----------
+   The desktop app sends no email, so its digest is shown in the app instead:
+   the Dashboard's Yesterday section, and Settings -> Account reopens the last
+   one. Opt-in (prefs.digest.inApp, off unless switched on) and built by
+   build() above, so it says what the email says. Nothing leaves the PC.
+
+   One digest per day: the first ask after the digest hour builds the local
+   yesterday's and keeps it in users/<id>/digest-app.json, so the rest of the
+   day reads the same figures. A quiet day is kept as nothing to show. "Hide
+   until tomorrow" records that day; the next day's replaces it on its own,
+   so no day ever shows twice. `last` is the latest one worth showing. */
+
+const isInApp = prefs => !!(prefs && prefs.digest && prefs.digest.inApp);
+async function setInApp(userId, on) {
+  await store.updatePrefs(userId, p => {
+    p.digest = Object.assign({}, p.digest, { inApp: !!on, inAppChangedAt: new Date().toISOString() });
+  });
+}
+// The PC's own yesterday (the app runs on the person's computer, in their time
+// zone); build() is asked for it with localDay, so it counts that same day.
+function localYesterday(now) {
+  const d = new Date(now || Date.now());
+  d.setDate(d.getDate() - 1);
+  return localYmd(d.getTime());
+}
+const appFile = userId => path.join(store.userDir(userId), "digest-app.json");
+const readApp = async userId => {
+  const s = await store.readJson(appFile(userId), {}).catch(() => ({}));
+  return s && typeof s === "object" ? s : {};
+};
+const updateApp = (userId, fn) => store.withLock("digest-app:" + userId, async () => {
+  const s = await readApp(userId);
+  fn(s);
+  await store.writeJson(appFile(userId), s);
+  return s;
+});
+
+// A printing, for the page's card links (UI.cardLink); null for an entry with no card.
+const printOf = x => x && x.name ? { name: String(x.name), set: x.set || "", collector: x.collector == null ? "" : String(x.collector),
+  lang: x.lang || "en", finish: x.finish || "nonfoil" } : null;
+
+/* What the page draws: the same words as the email (shippedSummary,
+   toConfirmLine, describeEntry, VERB), as data, without the account. Order
+   numbers link to the order in Grimoire, not on Mana Pool. */
+function appView(d) {
+  const c = d.collection, s = d.shipped, a = d.activity;
+  return {
+    date: d.date, longDate: longDate(d.date),
+    collection: c ? {
+      title: c.stores.length ? (c.stores.length === 1 ? c.stores[0] : "Your stores") : "Your collection",
+      cards: c.cards, value: c.value, valueDelta: c.valueDelta,
+      movers: c.movers.map(m => Object.assign(printOf(m), { qty: m.qty, move: m.move }))
+    } : null,
+    shipped: s && (s.orders.length || s.toConfirm) ? {
+      summary: s.orders.length ? shippedSummary(s) : "",
+      orders: s.orders.map(o => ({ orderId: o.orderId, number: orderNo(o), store: s.stores > 1 ? o.store || "" : "",
+        cards: o.cards, total: o.total, shipped: shortDate(dayOf(o.shippedAt, true)) })),   // the PC's date, like the day it's counted on
+      toConfirm: s.toConfirm ? toConfirmLine(s.toConfirm) : ""
+    } : null,
+    hits: d.hits.map(h => Object.assign(printOf(h), { now: h.now, target: h.target, dir: h.dir })),
+    activity: {
+      total: a.total,
+      groups: a.groups.map(g => ({ label: VERB[g.action] || g.action, cards: g.cards, entries: g.entries })),
+      recent: a.recent.map(e => ({ text: describeEntry(e), card: printOf(e) })),
+      more: Math.max(0, a.total - a.recent.length)
+    },
+    // Change-log items keep only bare <b> (cleanInline), from help.html itself.
+    changes: d.changes.map(ch => ({ version: ch.version, items: ch.items }))
+  };
+}
+
+const building = new Map();   // userId|date -> the build under way, so two pages asking at once build once
+async function buildAppDay(user, date) {
+  const key = user.id + "|" + date;
+  if (building.has(key)) return building.get(key);
+  const run = (async () => {
+    const d = await build(user, date, { localDay: true });
+    const day = { date, builtAt: new Date().toISOString(), view: d.newsworthy ? appView(d) : null };
+    await updateApp(user.id, s => { s.day = day; if (day.view) s.last = day; });
+    return day;
+  })();
+  building.set(key, run);
+  try { return await run; } finally { building.delete(key); }
+}
+
+/* The Dashboard's ask: { on, date, ready, digest, hidden, last }. `digest`
+   is the day's view, or null: switched off, before the hour, a quiet day,
+   or hidden. opts: { now, hourLocal } (hourLocal NaN = never ready). */
+async function appDigest(user, opts) {
+  const o = opts || {};
+  const now = o.now || Date.now();
+  const on = isInApp(await store.readPrefs(user.id).catch(() => ({})));
+  const date = localYesterday(now);
+  const ready = Number.isFinite(o.hourLocal) && new Date(now).getHours() >= o.hourLocal;
+  let s = await readApp(user.id);
+  let day = s.day && s.day.date === date ? s.day : null;
+  if (on && ready && !day) { day = await buildAppDay(user, date); s = await readApp(user.id); }
+  const hidden = s.hidden === date;
+  return { on, date, ready, digest: on && day && day.view && !hidden ? day.view : null, hidden,
+    last: s.last && s.last.view ? s.last.date : null };
+}
+// Settings' "Open the last digest": the latest one worth showing, whatever day it was.
+async function lastAppDigest(userId) {
+  const s = await readApp(userId);
+  return s.last && s.last.view ? s.last.view : null;
+}
+// "Hide until tomorrow": only ever the day it was shown for.
+async function hideAppDigest(userId, date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) throw Object.assign(new Error("Which day?"), { status: 400 });
+  await updateApp(userId, s => { s.hidden = String(date); });
+}
+
 /* ---------- sending ---------- */
 
 /* Every account that would get a digest: not disabled, has an email,
@@ -542,5 +671,6 @@ async function runDaily(opts) {
 
 module.exports = {
   init, isSubscribed, setSubscribed, unsubscribeToken, verifyToken, unsubscribeUrl,
-  yesterdayUtc, appChanges, build, renderHtml, renderText, recipients, sendOne, runDaily
+  yesterdayUtc, appChanges, build, renderHtml, renderText, recipients, sendOne, runDaily,
+  isInApp, setInApp, localYesterday, appView, appDigest, lastAppDigest, hideAppDigest
 };

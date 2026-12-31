@@ -1673,6 +1673,34 @@
     };
   }
 
+  /* The desktop app's daily digest (#591): no email, shown on the Dashboard.
+     Off unless switched on; saves at once. "Open the last digest" shows the
+     latest one there was, hidden or not. */
+  async function wireDigestApp() {
+    let st;
+    try { st = await G.api("/api/digest/app"); }
+    catch (e) { $("digestAppOn").disabled = true; UI.setStatus("acctStatus", "Couldn't load the daily digest: " + e.message, "err"); return; }
+    $("digestAppOn").checked = !!st.on;
+    $("digestAppLast").hidden = !st.last;
+    $("digestAppOn").onchange = async () => {
+      const on = $("digestAppOn").checked;
+      try {
+        await G.api("/api/digest/app", { method: "POST", body: { on } });
+        UI.setStatus("acctStatus", on ? "Daily digest on: it leads the Dashboard on any morning with something to say." : "Daily digest off.", "ok");
+      } catch (e) {
+        $("digestAppOn").checked = !on;
+        UI.setStatus("acctStatus", e.message, "err");
+      }
+    };
+    $("digestAppLast").onclick = async () => {
+      try {
+        const r = await G.api("/api/digest/app?last=1");
+        if (r.digest) GDigest.open(r.digest);
+        else UI.setStatus("acctStatus", "There's no digest to show yet.", "warn");
+      } catch (e) { UI.setStatus("acctStatus", e.message, "err"); }
+    };
+  }
+
   /* Notification types (#139): one checkbox per group, saved at once. */
   async function wireNotifGroups() {
     const box = $("notifGroups");
@@ -1720,6 +1748,7 @@
       } catch (e) { UI.setStatus("acctStatus", e.message, "err"); }
     };
     wireDigest();
+    if (G.desktop) wireDigestApp();
     wireNotifGroups();
     wireTwoFactor();
     wireRecoveryCode();

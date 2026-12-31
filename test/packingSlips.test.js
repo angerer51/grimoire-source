@@ -610,3 +610,77 @@ test("#578 printMany (desktop): half-sheet orders print two to a job; a failed j
   assert.deepEqual(out.failed.map(f => f.id), ["C"]);
   assert.deepEqual(stamped, ["me:A", "me:B"]);
 });
+
+/* #600: a short line prints what's in the package, says what isn't, and the
+   designs with prices add what wasn't shipped under the totals. */
+const crypt = extra => line("Tormod's Crypt", Object.assign({ set: "m21", collector: "241", qty: 3, unitPrice: 0.25 }, extra));
+const strip = html => html.replace(/<svg[\s\S]*?<\/svg>/g, "");
+function eachSlip(o, opts, fn) {
+  for (const d of slips.DESIGNS) for (const size of d.sizes) {
+    const html = slips.slipPages(o, Object.assign({ design: d.id, size, storeName: "S" }, opts)).join("");
+    fn(strip(html), d, size);
+  }
+}
+
+test("#600 a ticket short: Qty is what was sent, a note says what wasn't, a refund line on the designs with prices", () => {
+  const o = order("s", at(11, 9), { lines: [crypt(), line("Bolt", { qty: 2, unitPrice: 1.5 })], payment: { subtotal: 3.75, shipping: 1, total: 4.75 } });
+  const opts = { ticket: "PICK-2026-0326", bins: [[{ name: "A-01", seq: 1, qty: 1 }], [{ name: "B-02", seq: 2, qty: 2 }]], shorts: [2, 0] };
+  eachSlip(o, opts, (html, d, size) => {
+    const who = d.id + " " + size;
+    assert.match(html, /2 of 3 out of stock, not in this package/, who + ": the note");
+    assert.equal(html.split("out of stock, not in this package").length - 1, d.id === "halves" ? 2 : 1, who + ": on the short line only (both halves of Half and half)");
+    if (d.prices) {
+      assert.match(html, /Not shipped \(2 cards\)/, who + ": the refund line");
+      assert.match(html, /−\$0\.50/, who + ": short qty x unit price");
+      assert.match(html, /\$4\.75/, who + ": what they paid stays");
+    } else {
+      assert.doesNotMatch(html, PRICE, who + ": still no price");
+      assert.doesNotMatch(html, /Not shipped/, who + ": no refund line");
+    }
+  });
+  const win = slips.slipPages(o, Object.assign({ design: "window" }, opts))[0];
+  assert.match(win, /<td class="mono">1<\/td><td><b>Tormod&#39;s Crypt<\/b>/, "the window envelope's Qty is the 1 sent");
+  assert.match(win, /\$0\.25<\/td>/, "and its line total is the copy sent");
+  const cl = slips.slipPages(o, Object.assign({ design: "classic" }, opts))[0];
+  assert.match(cl, /3 items on 2 lines/, "the count is what's in the package");
+  const bb = slips.slipPages(o, Object.assign({ design: "bybin" }, opts))[0];
+  assert.doesNotMatch(bb, /No bin yet/, "the sent copy is on its bin; the short ones aren't looked for");
+});
+
+test("#600 a short reported only on Mana Pool shows too; a ticket short and a Mana Pool report on one line never add up", () => {
+  const mp = order("m", at(11, 9), { lines: [crypt({ raw: { quantity_reported: 2 } })] });
+  for (const id of ["window", "checklist", "receipt"]) {
+    const html = slips.slipPages(mp, { design: id }).join("");
+    assert.match(html, /2 of 3 out of stock/, id + ": not on a ticket, reported on Mana Pool");
+  }
+  assert.match(slips.slipPages(order("so", at(11, 9), { lines: [crypt({ raw: { quantity_sold_out: 1 } })] }), { design: "classic" })[0], /1 of 3 out of stock[\s\S]*Not shipped \(1 card\)[\s\S]*−\$0\.25/);
+  const both = order("b", at(11, 9), { lines: [crypt({ raw: { quantity_reported: 2, quantity_sold_out: 1 } })] });
+  const html = slips.slipPages(both, { design: "window", shorts: [2] })[0];
+  assert.match(html, /2 of 3 out of stock/, "the larger, not 2 + 2");
+  assert.match(html, /Not shipped \(2 cards\)[\s\S]*−\$0\.50/);
+  assert.match(slips.slipPages(both, { design: "window", shorts: [1] })[0], /2 of 3 out of stock/, "Mana Pool's when it's the larger");
+  // Never more than the line's quantity.
+  assert.match(slips.slipPages(order("x", at(11, 9), { lines: [crypt({ raw: { quantity_reported: 9 } })] }), { design: "window" })[0], /3 of 3 out of stock/);
+});
+
+test("#600 a line short by its whole quantity still prints, Qty 0, so the buyer sees why it's missing; no shorts prints as before", () => {
+  const o = order("f", at(11, 9), { lines: [crypt(), line("Bolt", { unitPrice: 2 })], payment: { subtotal: 2.75, shipping: 1, total: 3.75 } });
+  const opts = { ticket: "T", bins: [[], [{ name: "A-01", seq: 1, qty: 1 }]], shorts: [3, 0] };
+  eachSlip(o, opts, (html, d, size) => {
+    assert.ok(html.includes("Tormod&#39;s Crypt"), d.id + " " + size + ": the line prints");
+    assert.match(html, /3 of 3 out of stock, not in this package/, d.id + " " + size);
+    if (d.prices) assert.match(html, /Not shipped \(3 cards\)[\s\S]*−\$0\.75/, d.id + " " + size);
+  });
+  assert.match(slips.slipPages(o, Object.assign({ design: "window" }, opts))[0], /<td class="mono">0<\/td><td><b>Tormod/);
+  const bb = slips.slipPages(o, Object.assign({ design: "bybin" }, opts))[0];
+  assert.ok(bb.indexOf("A-01") < bb.indexOf("Out of stock, not in this package") && bb.indexOf("Out of stock, not in this package") < bb.indexOf("Tormod"),
+    "Pick by bin: under Out of stock, last, not No bin yet");
+  assert.doesNotMatch(bb, /No bin yet/);
+  // Nothing short: no note, no refund line.
+  eachSlip(order("n", at(11, 9), { lines: [crypt()] }), { shorts: [0] }, (html, d) => {
+    assert.doesNotMatch(html, /out of stock|Not shipped/, d.id);
+  });
+  // Settings' preview and the test slip: the sample's one short line.
+  const p = slips.preview({ design: "classic", storeName: "S" });
+  assert.match(p.html, /1 of 2 out of stock[\s\S]*Not shipped \(1 card\)[\s\S]*−\$1\.50/);
+});

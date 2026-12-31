@@ -61,3 +61,24 @@ test("a picked ticket: what was actually pulled, not today's stock", () => {
   const out = slipBins.finder(state)({ id: "o1", lines: [orderLine(2), { kind: "sealed", tcgplayerProductId: 77, name: "Box", qty: 1 }] });
   assert.deepEqual(out.bins, [[{ name: "Old bin", seq: Infinity, qty: 2 }], [{ name: "A-01", seq: Infinity, qty: 1 }]]);
 });
+
+test("#600 a picked ticket's short: shared over the order's lines in turn, the found copies first; open tickets and lines not on it are never short", () => {
+  const state = {
+    locations: [loc("L1", "A-01")],
+    cards: [],
+    pickLists: [{ id: "PICK-6", orderId: "o1", status: "picked", source: "manapool",
+      lines: [ticketLine(4, { pickedResult: { pulls: [{ locationId: "L1", qty: 1 }], shortfall: 3 } }),
+        ticketLine(1, { name: "Elves", set: "dom", collector: "168", pickedResult: { pulls: [{ locationId: "L1", qty: 1 }], shortfall: 0 } })] }]
+  };
+  const lines = [orderLine(1), orderLine(3), orderLine(1, { name: "Elves", set: "dom", collector: "168" }), orderLine(2, { name: "Gone", collector: "999" })];
+  const out = slipBins.finder(state)({ id: "o1", lines });
+  assert.deepEqual(out.shorts, [0, 3, 0, 0]);
+  // The real case: one line, 3 ordered, 1 pulled.
+  const one = slipBins.finder({ locations: [loc("L1", "A-01")], cards: [], pickLists: [{ id: "PICK-7", orderId: "o2", status: "shipped", source: "manapool",
+    lines: [ticketLine(3, { pickedResult: { pulls: [{ locationId: "L1", qty: 1 }], shortfall: 2 } })] }] })({ id: "o2", lines: [orderLine(3)] });
+  assert.deepEqual(one.shorts, [2]);
+  assert.deepEqual(one.bins, [[{ name: "A-01", seq: Infinity, qty: 1 }]]);
+  // An open ticket hasn't been short yet, whatever the shelf holds.
+  const open = slipBins.finder({ locations: [loc("L1", "A-01")], cards: [], pickLists: [{ id: "PICK-8", orderId: "o3", status: "open", source: "manapool", lines: [ticketLine(3)] }] });
+  assert.deepEqual(open({ id: "o3", lines: [orderLine(3)] }).shorts, [0]);
+});

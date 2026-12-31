@@ -787,8 +787,35 @@
     $("priceCheckSearch").addEventListener("input", () => { seq++; out.innerHTML = ""; });
   }
 
+  /* #591: the desktop app's daily digest leads the page on a day with one
+     (switched on in Settings → Account, something to say, not hidden).
+     The server builds it on the first ask after the digest hour. */
+  async function loadDigest() {
+    const sec = $("secDigest");
+    sec.hidden = true;   // [data-desktop-only] was just shown; it waits for a digest
+    if (!G.desktop || typeof GDigest === "undefined") return;
+    let r;
+    try { r = await G.api("/api/digest/app"); } catch (e) { return; }   // no digest is no section
+    const v = r && r.digest;
+    if (!v) return;
+    $("dgTitle").textContent = GDigest.title(v);
+    $("dgBody").innerHTML = GDigest.card(v);
+    $("dgOpen").onclick = () => GDigest.open(v);
+    $("dgHide").onclick = async () => {
+      $("dgHide").disabled = true;
+      try {
+        await G.api("/api/digest/app", { method: "POST", body: { hide: v.date } });
+        sec.hidden = true;
+        UI.toast("Hidden until tomorrow. Settings → Account can open it again.", "ok");
+      } catch (e) { UI.toast(e.message, "err"); }
+      finally { $("dgHide").disabled = false; }
+    };
+    sec.hidden = false;
+  }
+
   UI.boot(async function () {
     wirePriceCheck();
+    loadDigest();
     // #244: "Welcome back" only for someone who has been here before: an
     // earlier visit in this browser, or an account over a day old (a new
     // device). A brand-new account's first visit is just "Welcome".

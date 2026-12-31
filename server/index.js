@@ -77,7 +77,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.25-02";
+const VERSION = "2026.12.30-02";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -929,6 +929,31 @@ route("GET", "/api/digest/preview", async ({ res, url, user }) => {
   const d = await digest.build(user, date);
   httpu.sendRaw(res, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }, Buffer.from(digest.renderHtml(d)));
 });
+
+/* The desktop app's digest (#591): no email, shown in the app. Opt-in.
+   GET is the Dashboard's Yesterday section (it builds the day's on the first
+   ask after the hour: digest.appHourLocal, default 7; null/"off" never);
+   ?last=1 is Settings' "Open the last digest". POST { on } is the switch,
+   POST { hide: date } is "Hide until tomorrow". Desktop only. */
+route("GET", "/api/digest/app", async ({ res, url, user }) => {
+  if (url.searchParams.get("last") === "1") {
+    httpu.sendJson(res, 200, { digest: await digest.lastAppDigest(user.id) });
+    return;
+  }
+  const v = (CFG.digest || {}).appHourLocal;
+  httpu.sendJson(res, 200, await digest.appDigest(user, { hourLocal: v === undefined ? 7 : jobHour(v) }));
+}, { desktop: true });
+
+route("POST", "/api/digest/app", async ({ req, res, user }) => {
+  const body = await httpu.readJsonBody(req, 1024);
+  if (body.hide !== undefined) {
+    await digest.hideAppDigest(user.id, body.hide);
+    httpu.sendJson(res, 200, { hidden: String(body.hide) });
+    return;
+  }
+  await digest.setInApp(user.id, body.on === true);
+  httpu.sendJson(res, 200, { on: body.on === true });
+}, { desktop: true });
 
 /* Email yourself today's digest now, even on a quiet day - the "does this
    actually reach my inbox" check. Only ever to the signed-in account's own

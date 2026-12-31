@@ -1441,6 +1441,43 @@ td.empty-cell{height:auto;padding:0}
 .since-last{margin:-4px 0 14px;font-size:12.5px;color:var(--text-dim)}
 .since-last.up .ic{color:var(--pos)}
 .since-last.down .ic{color:var(--neg)}
+/* #591: the desktop app's daily digest. The Dashboard's Yesterday section
+   (an orange left edge, two columns, one under 900px) and the whole digest
+   in a window (js/digestView.js). Sub-heads are mono caps with the section
+   title's orange block; the three figures are a small readout row. */
+section.dg-card{border-left:3px solid var(--gold)}
+.dg-split{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:900px){.dg-split{grid-template-columns:minmax(0,1fr)}}
+.dg-col:empty{display:none}
+.dg-h{font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:16px 0 8px;
+  display:flex;align-items:center;gap:8px}
+.dg-h::before{content:"";width:6px;height:6px;background:var(--gold);flex:0 0 auto}
+.dg-col > .dg-h:first-child,.dg-modal .hint + .dg-h{margin-top:0}
+.dg-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media(max-width:560px){.dg-stats{grid-template-columns:1fr}}
+.dg-stat{background:var(--panel2);border:1px solid var(--line-soft);border-radius:var(--radius);padding:8px 12px;min-width:0}
+.dg-stat .l{display:block;font:500 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.dg-stat .v{display:block;font:600 17px var(--mono);overflow-wrap:anywhere}
+.dg-p{margin:0 0 4px;color:var(--text-dim);line-height:1.55}
+.dg-p b{color:var(--text)}
+.dg-p.dg-gap{margin-top:8px}
+.dg-mono{font:12px var(--mono);color:var(--muted);line-height:1.7;margin:8px 0}
+.dg-mv{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-top:1px solid var(--line-soft)}
+.dg-stats + .dg-mv{margin-top:8px}
+.dg-mv .m{font-family:var(--mono);font-size:13px;white-space:nowrap}
+.dg-p.dg-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.dg-orders{margin:0}
+.dg-orders td.num,.dg-orders th.num{text-align:right}
+.dg-ver{font:12px var(--mono);color:var(--gold);margin:4px 0 2px}
+.dg-news{margin:0 0 4px;padding-left:18px;color:var(--text-dim)}
+.dg-news li{margin:4px 0}
+.modal.dg-modal{width:660px;padding:24px 24px 16px}
+.dg-modal h2{font-size:22px;margin:4px 0 2px}
+.dg-modal h2:focus{outline:none}
+.dg-modal > .hint{margin:0 0 16px}
+.dg-modal .modal-actions{margin-top:16px}
+.form-row.dg-switch{margin-top:12px;align-items:center}
+.hint.dg-switch-hint{margin-top:0}
 /* ============================== Locations ============================== */
 /* align-items:start so a card is only as tall as its own content - grid rows
    otherwise stretch every card to match the tallest one in the row. */

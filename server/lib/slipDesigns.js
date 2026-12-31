@@ -18,6 +18,13 @@
        (slipBins.js). Left out: the order isn't on a ticket yet, so a design
        that shows bins shows none. Never invented.
      - ticket: that pick ticket's number.
+     - shorts: per order line, how many copies that ticket was short
+       (slipBins.js). With what was reported short on Mana Pool (the raw
+       line's quantity_reported / quantity_sold_out), the larger of the two
+       is left out of the package (#600): the line's Qty is what was sent,
+       a note under its name says how many of how many weren't, and the
+       designs with prices add a "Not shipped" line under the totals. An
+       order with no short line prints as it always did.
      - setName(code): a set's full name from the card index (Mana Pool leaves
        setName empty on order lines); the code when it isn't known.
      - site: the hosted website's address for the "Packed with Grimoire" line.
@@ -171,15 +178,50 @@ function walkOrder(a, b) {
   return (pa.seq - pb.seq) || natural(pa.name, pb.name) || byName(a, b);
 }
 
+/* #600: how many of a line aren't in the package: the larger of what its
+   pick ticket was short (opts.shorts, slipBins.js) and what the seller
+   reported short on Mana Pool (the raw line's quantity_reported /
+   quantity_sold_out), never the two added; at most the line's quantity. */
+function shortOf(l, ticketShort) {
+  const raw = (l && l.raw) || {};
+  const n = Math.floor(Math.max(Number(ticketShort) || 0, Number(raw.quantity_reported) || 0, Number(raw.quantity_sold_out) || 0));
+  return Math.max(0, Math.min(Number(l && l.qty) || 0, n));
+}
+/* A short line's note under its name: "2 of 3 out of stock, not in this package". */
+const shortNote = l => l.short + " of " + l.ordered + " out of stock, not in this package";
+const noteHtml = l => l.short ? '<span class="sn">' + esc(shortNote(l)) + "</span>" : "";
+/* The note's height, at about `chars` characters a line of the name (#600). */
+const NOTE_PX = { letter: 18, half: 17, label4x6: 15 };
+const noteH = (c, l, chars) => l.short ? (NOTE_PX[c.size] || NOTE_PX.letter) * wraps(shortNote(l), Math.max(10, Math.round(chars * 1.1))) : 0;
+/* The refund line under the totals (designs with prices): "Not shipped (2 cards)", "−$0.50". */
+const refundLabel = c => "Not shipped (" + c.refund.cards + " card" + (c.refund.cards === 1 ? "" : "s") + ")";
+const refundAmt = c => c.refund.value == null ? "—" : "−" + money(c.refund.value);
+
 /* Everything a design draws from, worked out once. */
 function context(o, opts) {
   opts = opts || {};
   const setNameOf = typeof opts.setName === "function" ? opts.setName : () => "";
   const bins = Array.isArray(opts.bins) ? opts.bins : null;
-  const lines = (o.lines || []).map((l, i) => Object.assign({}, l, {
-    pulls: bins ? (Array.isArray(bins[i]) ? bins[i] : []).map(p => ({ name: String(p.name || ""), seq: Number.isFinite(p.seq) ? p.seq : Infinity, qty: Number(p.qty) || 0 })) : null,
-    setFull: isSealed(l) ? "" : String(l.setName || setNameOf(l.set) || "").trim()
-  }));
+  const shorts = Array.isArray(opts.shorts) ? opts.shorts : [];
+  // A short line's qty is what's in the package (#600); ordered is what was bought.
+  const lines = (o.lines || []).map((l, i) => {
+    const short = shortOf(l, shorts[i]);
+    const sent = (Number(l.qty) || 0) - short;
+    let pulls = bins ? (Array.isArray(bins[i]) ? bins[i] : []).map(p => ({ name: String(p.name || ""), seq: Number.isFinite(p.seq) ? p.seq : Infinity, qty: Number(p.qty) || 0 })) : null;
+    if (short && pulls) {
+      // Only the copies in the package are pulled.
+      let left = sent;
+      pulls = pulls.map(p => { const q = Math.min(p.qty, left); left -= q; return Object.assign({}, p, { qty: q }); }).filter(p => p.qty > 0);
+    }
+    return Object.assign({}, l, short ? { qty: sent } : {}, {
+      ordered: Number(l.qty) || 0,
+      short,
+      pulls,
+      setFull: isSealed(l) ? "" : String(l.setName || setNameOf(l.set) || "").trim()
+    });
+  });
+  const shortCards = lines.reduce((s, l) => s + l.short, 0);
+  const shortLines = lines.filter(l => l.short);
   const ship = o.ship || {};
   const placedMs = Date.parse(o.placedAt || "");
   const method = String(o.shippingMethod || "").trim().toLowerCase();
@@ -201,6 +243,9 @@ function context(o, opts) {
     lines,
     byName: lines.slice().sort(byName),
     items: lines.reduce((s, l) => s + (Number(l.qty) || 0), 0),
+    // #600: what wasn't sent, for the refund line; its value unknown when a short line has no price.
+    refund: shortCards ? { cards: shortCards, value: shortLines.some(l => lineTotal(l) == null) ? null
+      : Math.round(shortLines.reduce((s, l) => s + Number(l.unitPrice) * l.short, 0) * 100) / 100 } : null,
     onTicket: !!bins,
     ticket: bins ? String(opts.ticket || "") : "",
     glText: opts.grimoireLine === false ? "" : glText,
@@ -259,6 +304,8 @@ const CSS = "@page{size:letter;margin:0}html,body{margin:0;background:#fff}" +
   ".t td{vertical-align:top;border-bottom:1px solid #999;padding:7px 6px}.t td.mono,.t tfoot td{white-space:nowrap}" +
   ".t tfoot td{border-bottom:0;padding:3px 6px}.t tfoot tr:first-child td{padding-top:10px}.t tfoot .tot td{font-weight:700}" +
   ".thanks{margin-top:auto;border-top:1px solid #000;padding-top:12px;font-size:13px}.more{margin-top:auto;font-size:13px;text-align:right}" +
+  // #600: a short line's note under its name, every design.
+  ".sn{display:block;font-size:.86em;font-weight:600;line-height:1.3;color:#000;white-space:normal}" +
   // Shared by every design: the Grimoire line at the foot of the last sheet.
   ".gl{position:absolute;left:60px;right:60px;bottom:20px;text-align:center;font-size:11.5px;line-height:1.3;color:#444}";
 
@@ -271,7 +318,7 @@ const SIZE_CSS = "@page label4x6{size:4in 6in;margin:0}.pg.sz-label4x6{page:labe
   ".pg.sz-label4x6{width:384px;height:576px;font-size:12px;line-height:1.3}" +
   ".sz-label4x6 .gl{position:static;margin-top:6px;font-size:9.5px;line-height:1.25}" +
   ".sz-label4x6 .ch{font-size:10px;gap:8px;padding-bottom:4px;flex-wrap:wrap}.sz-label4x6 .ch .o{font-size:14px}.sz-label4x6 .ch b{font-size:13px}" +
-  ".sz-label4x6 .mo{font-size:10px}.sz-label4x6 .sub{font-size:10px}.sz-label4x6 .tb th{font-size:10px}" +
+  ".sz-label4x6 .sn{font-size:10.5px}.sz-label4x6 .mo{font-size:10px}.sz-label4x6 .sub{font-size:10px}.sz-label4x6 .tb th{font-size:10px}" +
   ".sz-label4x6 .qb{font-size:12px;padding:0 4px}.sz-label4x6 .q1{font-size:12px;padding:0 5px}.sz-label4x6 .ck{width:14px;height:14px}" +
   ".sz-label4x6 .tg{font-size:9.5px;padding:0 3px;margin-right:3px}" +
   ".sz-label4x6 .sg{gap:6px 12px}.sz-label4x6 .sg div{height:30px;font-size:10px}" +
@@ -331,21 +378,23 @@ function windowEnvelope(o, opts) {
   const store = c.store;
   const ret = c.ret;
   const label = c.label;
-  const lines = [...(o.lines || [])].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const lines = c.lines.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const placed = c.placed;
   const pay = o.payment || {};
-  const sheets = paginate(lines);
+  // #600: a short line's note, and the refund line under the totals.
+  const sheets = c.refund ? paginateBy(lines, l => rowPx(l) + noteH(c, l, ITEM_CHARS), lessRoom(ROOM, { end: 26 })) : paginate(lines);
   const n = sheets.length;
   const tick = (top, side) => '<div class="tick" style="top:' + top + "px;" + side + ':0"></div>';
   const ticks = tick(352, "left") + tick(352, "right") + tick(704, "left") + tick(704, "right");
   const head = '<thead><tr><th style="width:8%">Qty</th><th style="width:50%">Item</th><th style="width:12%">Set · #</th>' +
     '<th style="width:20%">Condition</th><th class="r" style="width:10%">Price</th></tr></thead>';
   const row = l => '<tr><td class="mono">' + esc(l.qty) + "</td><td><b>" + esc(l.name) + "</b>" +
-    (extrasOf(l).length ? ' <span class="mut">· ' + esc(extrasOf(l).join(" · ")) + "</span>" : "") + "</td>" +
+    (extrasOf(l).length ? ' <span class="mut">· ' + esc(extrasOf(l).join(" · ")) + "</span>" : "") + noteHtml(l) + "</td>" +
     '<td class="mono">' + esc(setOf(l)) + (!isSealed(l) && l.collector ? " " + esc(l.collector) : "") + "</td><td>" + esc(condOf(l)) + "</td>" +
     '<td class="mono r">' + money(lineTotal(l)) + "</td></tr>";
   const foot = "<tfoot>" + [["Subtotal", pay.subtotal], ["Shipping", pay.shipping], ["Total paid", pay.total != null ? pay.total : o.total]]
-    .map(([k, v], i) => '<tr class="' + (i === 2 ? "tot" : "") + '"><td></td><td></td><td></td><td class="r">' + k + '</td><td class="mono r">' + money(v) + "</td></tr>").join("") + "</tfoot>";
+    .map(([k, v], i) => '<tr class="' + (i === 2 ? "tot" : "") + '"><td></td><td></td><td></td><td class="r">' + k + '</td><td class="mono r">' + money(v) + "</td></tr>").join("") +
+    (c.refund ? '<tr><td></td><td></td><td class="r" colspan="2">' + refundLabel(c) + '</td><td class="mono r">' + refundAmt(c) + "</td></tr>" : "") + "</tfoot>";
   const pageNo = i => n > 1 ? '<div class="mut">Page ' + (i + 1) + " of " + n + "</div>" : "";
   return sheets.map((rows, i) => {
     const last = i === n - 1;
@@ -389,24 +438,29 @@ function classic(o, opts) {
   const head = lab ? cols(["Qty", "Item", "Total"], [12, 66, 22], [2])
     : cols(["Qty", "Item", "Set", "Condition", "Each", "Total"], [8, 46, 12, 16, 9, 9], [4, 5]);
   const row = lab
-    ? l => '<tr><td class="mono">' + esc(l.qty) + "</td><td><b>" + esc(l.name) + '</b><span class="sub">' + esc(labSub(l)) + "</span></td>" +
+    ? l => '<tr><td class="mono">' + esc(l.qty) + "</td><td><b>" + esc(l.name) + '</b><span class="sub">' + esc(labSub(l)) + "</span>" + noteHtml(l) + "</td>" +
       '<td class="mono r">' + money(lineTotal(l)) + "</td></tr>"
-    : l => '<tr><td class="mono">' + esc(l.qty) + "</td><td><b>" + esc(l.name) + '</b><span class="sub">' + esc(classicSub(l)) + "</span></td>" +
+    : l => '<tr><td class="mono">' + esc(l.qty) + "</td><td><b>" + esc(l.name) + '</b><span class="sub">' + esc(classicSub(l)) + "</span>" + noteHtml(l) + "</td>" +
       '<td class="mono">' + esc(setOf(l)) + "</td><td>" + esc(condOf(l)) + '</td><td class="mono r">' + money(l.unitPrice) +
       '</td><td class="mono r">' + money(lineTotal(l)) + "</td></tr>";
   const blanks = lab ? 1 : 4;
   const foot = "<tfoot>" + [["Subtotal", c.pay.subtotal], ["Shipping", c.pay.shipping], ["Total paid", c.pay.total]]
     .map(([k, v], i) => '<tr class="' + (i === 2 ? "tot" : "") + '">' + "<td></td>".repeat(blanks) + '<td class="r">' + k +
-      '</td><td class="mono r">' + money(v) + "</td></tr>").join("") + "</tfoot>";
-  const height = lab ? l => 8 + 16 * wraps(l.name, 34) + 13 * wraps(labSub(l), 52)
+      '</td><td class="mono r">' + money(v) + "</td></tr>").join("") +
+    (c.refund ? "<tr>" + "<td></td>".repeat(lab ? blanks : blanks - 2) + '<td class="r"' + (lab ? "" : ' colspan="3"') + ">" + refundLabel(c) +
+      '</td><td class="mono r">' + refundAmt(c) + "</td></tr>" : "") + "</tfoot>";
+  const height0 = lab ? l => 8 + 16 * wraps(l.name, 34) + 13 * wraps(labSub(l), 52)
     : half ? l => 10 + 18 * wraps(l.name, 40) + 16 * wraps(classicSub(l), 52)
     : l => 14 + 20 * wraps(l.name, 40) + 17 * wraps(classicSub(l), 52);
+  const height = l => height0(l) + noteH(c, l, lab ? 34 : 40);
+  const refundPx = c.refund ? (lab ? 18 : half ? 22 : 28) : 0;
   const addr = addressLines(c.ship);
   // Sheet one's top: half sheet, three columns side by side (the order's own is 110px);
   // label, the store over the ship-to and order columns (115px as the table assumes).
   const top = half ? Math.max(24 * wraps(c.store, 21) + 17 * linesIn(c.ret, 34), 18 + 18 * linesIn(addr, 28), 110) - 110
     : lab ? Math.max(20 * wraps(c.store, 22) + 12.5 * linesIn(c.ret, 38), 31) + Math.max(13 + 14.3 * linesIn(addr, 25), 70) - 115 : 0;
-  const pages = paginateBy(c.byName, height, c.size === DEFAULT_SIZE ? CLASSIC_ROOM.letter : lessRoom(roomFor(c, CLASSIC_ROOM), { first: top, next: contLess(c) }));
+  const pages = paginateBy(c.byName, height, c.size === DEFAULT_SIZE ? lessRoom(CLASSIC_ROOM.letter, { end: refundPx })
+    : lessRoom(roomFor(c, CLASSIC_ROOM), { first: top, next: contLess(c), end: refundPx }));
   const n = pages.length;
   const itemsLine = c.items + " item" + (c.items === 1 ? "" : "s") + " on " + c.lines.length + " line" + (c.lines.length === 1 ? "" : "s");
   const firstTop = i => lab
@@ -483,8 +537,8 @@ function checklist(o, opts) {
   const row = lab
     ? l => "<tr><td>" + box + "</td><td>" + qtyBadge(l.qty) + "</td><td><b>" + esc(l.name) + '</b><span class="sub mono">' +
       esc(setOf(l)) + (numOf(l) ? " " + esc(numOf(l)) : "") + " · <b>" + esc(condShort(l)) + "</b> " + shortTags(l).map(tag).join("") +
-      '</span></td><td class="mono">' + esc(pullText(l)) + "</td></tr>"
-    : l => "<tr><td>" + box + "</td><td>" + qtyBadge(l.qty) + "</td><td><b>" + esc(l.name) + "</b></td>" +
+      "</span>" + noteHtml(l) + '</td><td class="mono">' + esc(pullText(l)) + "</td></tr>"
+    : l => "<tr><td>" + box + "</td><td>" + qtyBadge(l.qty) + "</td><td><b>" + esc(l.name) + "</b>" + noteHtml(l) + "</td>" +
       '<td class="mono">' + esc(setOf(l)) + (numOf(l) ? " " + esc(numOf(l)) : "") + '</td><td class="mono"><b>' + esc(condShort(l)) + "</b></td>" +
       "<td>" + (extrasOf(l).map(tag).join("") || '<span class="mut">—</span>') + '</td><td class="mono">' + esc(pullText(l)) + "</td></tr>";
   // A row's lines: the tallest cell. A set number over 8 characters wraps in
@@ -493,9 +547,10 @@ function checklist(o, opts) {
   const rowLines = l => Math.max(wraps(l.name, 26), wraps(pullText(l), 13), wraps(setOf(l) + (numOf(l) ? " " + numOf(l) : ""), 8),
     extrasOf(l).reduce((n, x) => n + (x.length > 9 ? 2 : 1), 0));
   const labSub = l => setOf(l) + " " + numOf(l) + " · " + condShort(l) + " " + shortTags(l).join("  ");
-  const height = lab ? l => 9 + Math.max(16 * wraps(l.name, 22) + 13 * wraps(labSub(l), 28), 16 * wraps(pullText(l), 11))
-    : half ? l => 12 + 19.6 * rowLines(l)
-    : l => 19 + 21 * rowLines(l);
+  // #600: a short line's note sits under the card's name.
+  const height = lab ? l => 9 + Math.max(16 * wraps(l.name, 22) + 13 * wraps(labSub(l), 28) + noteH(c, l, 22), 16 * wraps(pullText(l), 11))
+    : half ? l => 12 + Math.max(19.6 * rowLines(l), 19.6 * wraps(l.name, 26) + noteH(c, l, 26))
+    : l => 19 + Math.max(21 * rowLines(l), 21 * wraps(l.name, 26) + noteH(c, l, 26));
   const room = roomFor(c, {
     letter: { first: { end: 500, more: 590 }, next: { end: 700, more: 790 } },
     half: { first: { end: 200, more: 265 }, next: { end: 290, more: 370 } },
@@ -560,7 +615,7 @@ const CHECKLIST_CSS = ".dz-checklist{padding:48px 56px;gap:20px}" +
 const thanksSub = l => (isSealed(l) ? ["Sealed · " + setOf(l)] : [setOf(l) + (l.collector ? " #" + l.collector : "") + " · " + condOf(l)]).concat(extrasOf(l)).join(" · ");
 function thankYou(o, opts) {
   const c = context(o, opts);
-  const item = l => '<li><span class="qn mono">' + esc(l.qty) + "×</span><span><b>" + esc(l.name) + '</b><span class="sub">' + esc(thanksSub(l)) + "</span></span></li>";
+  const item = l => '<li><span class="qn mono">' + esc(l.qty) + "×</span><span><b>" + esc(l.name) + '</b><span class="sub">' + esc(thanksSub(l)) + "</span>" + noteHtml(l) + "</span></li>";
   const lab = c.size === "label4x6";
   const grades = Object.keys(GRADE_WORDS).filter(k => c.lines.some(l => !isSealed(l) && l.condition === k));
   // A 4x6 label stacks the grades, so its last label's room shrinks with each one.
@@ -579,9 +634,13 @@ function thankYou(o, opts) {
     end: (wraps(c.store + ". Find more of our cards on Mana Pool. Something not right? Message us through Mana Pool, order 000000-0000000, and we'll make it right.", 100) - 2) * 18 +
       Math.max(0, gradeLines - 2) * 14.3
   };
-  const pages = paginateBy(c.byName, lab ? l => 7 + 16 * wraps(l.name, 34) + 13 * wraps(thanksSub(l), 52)
-    : c.size === "half" ? l => 6 + 17 * wraps(l.name, 46) + 14 * wraps(thanksSub(l), 60)
-    : l => 13 + 21 * wraps(l.name, 40) + 17 * wraps(thanksSub(l), 55), lessRoom(room, less));
+  // #600: on a label the refund line ends the order with what they paid; on a
+  // half sheet, whose side column is full, it ends the list on the last sheet.
+  if ((lab || c.size === "half") && c.refund) less.end = (less.end || 0) + (lab ? 17 : 22);
+  const pages = paginateBy(c.byName, lab ? l => 7 + 16 * wraps(l.name, 34) + 13 * wraps(thanksSub(l), 52) + noteH(c, l, 34)
+    : c.size === "half" ? l => 6 + 17 * wraps(l.name, 46) + 14 * wraps(thanksSub(l), 60) + noteH(c, l, 46)
+    : l => 13 + 21 * wraps(l.name, 40) + 17 * wraps(thanksSub(l), 55) + noteH(c, l, 40), lessRoom(room, less));
+  const refundRow = c.refund ? '<div class="rf"><span>' + refundLabel(c) + '</span><span class="mono">' + refundAmt(c) + "</span></div>" : "";
   const n = pages.length;
   const gradeBox = !grades.length ? "" : lab
     ? '<div><h3>How we grade</h3><div class="grades">' + grades.map(k => "<div><b>" + CONDITION_NAMES[k] + "</b> " + GRADE_WORDS[k] + "</div>").join("") + "</div></div>"
@@ -600,7 +659,7 @@ function thankYou(o, opts) {
         : contHead(c, i, n) + list;
       const end = last
         ? '<div class="pay"><span>Cards <span class="mono">' + money(c.pay.subtotal) + "</span></span><span>Shipping <span class=\"mono\">" + money(c.pay.shipping) +
-          '</span></span><span class="tot">You paid <span class="mono">' + money(c.pay.total) + "</span></span></div>" + gradeBox +
+          '</span></span><span class="tot">You paid <span class="mono">' + money(c.pay.total) + "</span></span></div>" + refundRow + gradeBox +
           '<div class="end"><b>' + esc(c.store) + "</b>. Something not right? Message us through Mana Pool, order " + esc(c.label) + ", and we'll make it right.</div>" + c.gl
         : more(i, n);
       return '<div class="' + pgClass(c, "fx dz-thanks") + '">' + body + end + "</div>";
@@ -611,7 +670,8 @@ function thankYou(o, opts) {
   const sent = c.method ? esc(c.method) + (c.tracked ? ", with tracking" : "") : "";
   return pages.map((rows, i) => {
     const last = i === n - 1;
-    const list = "<ul>" + rows.map(item).join("") + "</ul>";
+    const ul = "<ul>" + rows.map(item).join("") + "</ul>";
+    const list = half && last && refundRow ? "<div>" + ul + refundRow + "</div>" : ul;
     const body = i === 0
       ? topLine + hello +
         '<div class="cols">' + list + '<div class="side">' +
@@ -619,7 +679,7 @@ function thankYou(o, opts) {
         (!half && sent ? "<div><h3>Sent by</h3>" + sent + "</div>" : "") +
         '<div class="pay"><h3>You paid</h3><div><span>Cards and sealed</span><span class="mono">' + money(c.pay.subtotal) + "</span></div>" +
         '<div><span>Shipping</span><span class="mono">' + money(c.pay.shipping) + "</span></div>" +
-        '<div class="tot"><span>Total</span><span class="mono">' + money(c.pay.total) + "</span></div></div></div></div>"
+        '<div class="tot"><span>Total</span><span class="mono">' + money(c.pay.total) + "</span></div>" + (half ? "" : refundRow) + "</div></div></div>"
       : contHead(c, i, n) + list;
     const end = !last ? more(i, n) : half
       ? gradeBox + '<div class="end"><div><b>' + esc(c.store) + "</b>. Find more of our cards on Mana Pool. Something not right? Message us through Mana Pool, order " +
@@ -656,7 +716,9 @@ const THANKS_CSS = ".dz-thanks{padding:64px 72px;gap:30px}" +
   ".dz-thanks.sz-label4x6 h3{font-size:10.5px;margin-bottom:2px}" +
   ".dz-thanks.sz-label4x6 .grades div{padding:3px 6px;font-size:10px;line-height:1.3}.dz-thanks.sz-label4x6 .grades div+div{border-left:0;border-top:1.5px solid #000}" +
   ".dz-thanks.sz-label4x6 .grades b{display:inline;font-size:10.5px}.dz-thanks.sz-label4x6 .grades{border-width:1.5px}" +
-  ".dz-thanks.sz-label4x6 .end{display:block;font-size:10.5px;line-height:1.3}.dz-thanks.sz-label4x6 .end b{font-size:12px}";
+  ".dz-thanks.sz-label4x6 .end{display:block;font-size:10.5px;line-height:1.3}.dz-thanks.sz-label4x6 .end b{font-size:12px}" +
+  ".dz-thanks.sz-half .rf{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding-top:4px}" +
+  ".dz-thanks.sz-label4x6 .rf{display:flex;justify-content:space-between;gap:8px;font-size:11px;margin-top:-4px}";
 
 /* ------------------------------ Half and half ------------------------------ */
 
@@ -675,9 +737,10 @@ function halves(o, opts) {
   // halves of a sheet hold the same number of lines: a sheet ends where
   // either half runs out of room (#578: one sum over both let the seller's
   // half spill).
-  const hA = l => 31 + 18 * (wraps(topText(l), 44) - 1);
-  const hB = l => 31 + 18 * (Math.max(wraps(l.name + " " + shortTags(l).join(" "), 30), wraps(pullText(l), 18)) - 1);
-  const room = { end: 240, more: 280 };
+  const hA = l => 31 + 18 * (wraps(topText(l), 44) - 1) + noteH(c, l, 44);
+  const hB = l => 31 + 18 * (Math.max(wraps(l.name + " " + shortTags(l).join(" "), 30) + noteH(c, l, 30) / 18, wraps(pullText(l), 18)) - 1);
+  // #600: the refund line takes a row of the buyer's half's end.
+  const room = { end: c.refund ? 214 : 240, more: 280 };
   const counts = [];
   for (let i = 0; i < c.byName.length || !counts.length;) {
     const fits = (j, px) => { let a = 0, b = 0; for (let k = i; k < j; k++) { a += hA(c.byName[k]); b += hB(walk[k]); } return a <= px && b <= px; };
@@ -692,10 +755,10 @@ function halves(o, opts) {
   const chunk = (list, i) => list.slice(counts.slice(0, i).reduce((a, b) => a + b, 0), counts.slice(0, i + 1).reduce((a, b) => a + b, 0));
   const headA = cols(["Qty", "Item", "Set · #", "Condition", "Price"], [8, 48, 14, 20, 10], [4]);
   const rowA = l => '<tr><td class="mono">' + esc(l.qty) + "</td><td><b>" + esc(l.name) + "</b>" +
-    (extrasOf(l).length ? ' <span class="mut">· ' + esc(extrasOf(l).join(" · ")) + "</span>" : "") + "</td>" +
+    (extrasOf(l).length ? ' <span class="mut">· ' + esc(extrasOf(l).join(" · ")) + "</span>" : "") + noteHtml(l) + "</td>" +
     '<td class="mono">' + esc(setOf(l)) + (numOf(l) ? " " + esc(numOf(l)) : "") + "</td><td>" + esc(condOf(l)) + '</td><td class="mono r">' + money(lineTotal(l)) + "</td></tr>";
   const headB = cols(["Got", "Qty", "Card", "Set · #", "Cond", "Pull from"], [7, 9, 40, 14, 9, 21]);
-  const rowB = l => "<tr><td>" + box + "</td><td>" + qtyBadge(l.qty) + "</td><td><b>" + esc(l.name) + "</b> " + extrasOf(l).map(tag).join("") + "</td>" +
+  const rowB = l => "<tr><td>" + box + "</td><td>" + qtyBadge(l.qty) + "</td><td><b>" + esc(l.name) + "</b> " + extrasOf(l).map(tag).join("") + noteHtml(l) + "</td>" +
     '<td class="mono">' + esc(setOf(l)) + (numOf(l) ? " " + esc(numOf(l)) : "") + '</td><td class="mono"><b>' + esc(condShort(l)) + '</b></td><td class="mono">' + esc(pullText(l)) + "</td></tr>";
   return counts.map((_, i) => {
     const last = i === n - 1;
@@ -705,7 +768,8 @@ function halves(o, opts) {
       (i ? "" : '<div class="r"><span class="k">Ship to</span><br>' + esc(c.ship.name || "") + "<br>" + esc(cityLine(c.ship)) + "</div>") + "</div>" +
       '<table class="tb">' + headA + "<tbody>" + chunk(c.byName, i).map(rowA).join("") + "</tbody>" +
       (last ? "<tfoot><tr><td></td><td>" + c.items + " item" + (c.items === 1 ? "" : "s") + " · shipping " + money(c.pay.shipping) +
-        '</td><td></td><td class="r">Total paid</td><td class="mono r">' + money(c.pay.total) + "</td></tr></tfoot>" : "") + "</table>" +
+        '</td><td></td><td class="r">Total paid</td><td class="mono r">' + money(c.pay.total) + "</td></tr>" +
+        (c.refund ? '<tr><td></td><td></td><td class="r" colspan="2">' + refundLabel(c) + '</td><td class="mono r">' + refundAmt(c) + "</td></tr>" : "") + "</tfoot>" : "") + "</table>" +
       '<div class="foot">' + (last ? "<span>Thank you! Questions? Message us through Mana Pool, order " + esc(c.label) + ".</span>" +
         (c.glText ? '<span class="gli">' + c.glText + "</span>" : "") : "<span>Continued on the next sheet.</span>") + "</div></div>";
     const b = '<div class="half b"><div class="hd"><div><div class="k">' + (i ? "Seller copy, continued" : "Seller copy · keep at the desk") + pg + '</div><div class="ord mono">' + esc(c.label) + "</div>" +
@@ -731,17 +795,24 @@ const HALVES_CSS = ".dz-halves{font-size:13px}.dz-halves .half{position:absolute
 /* ------------------------------ Pick by bin ------------------------------ */
 
 const NO_BIN = "No bin yet";
+const OUT_OF_STOCK = "Out of stock, not in this package";
 function pickByBin(o, opts) {
   const c = context(o, opts);
   // One row per bin a line is picked from; what the ticket found nowhere, or
   // every line when there's no ticket, goes under "No bin yet".
+  // #600: a line with none of its copies in the package goes under "Out of
+  // stock", last; a short line's note shows on its first row only.
   const groups = new Map();
-  const add = (name, seq, l, qty) => {
-    const k = name || "";
-    if (!groups.has(k)) groups.set(k, { head: name || NO_BIN, seq: name ? seq : Infinity, none: !name, rows: [] });
-    groups.get(k).rows.push({ l, qty });
+  const add = (name, seq, l, qty, out) => {
+    const k = out ? "\u0000out" : name || "";
+    if (!groups.has(k)) groups.set(k, { head: out ? OUT_OF_STOCK : name || NO_BIN, seq: name && !out ? seq : Infinity, none: out ? 2 : name ? 0 : 1, rows: [] });
+    const g = groups.get(k);
+    g.rows.push({ l, qty, note: !!l.short && !noted.has(l) });
+    noted.add(l);
   };
+  const noted = new Set();
   for (const l of c.byName) {
+    if (l.short && !(Number(l.qty) > 0)) { add("", Infinity, l, 0, true); continue; }
     let left = Number(l.qty) || 0;
     for (const p of l.pulls || []) { if (p.qty > 0) { add(p.name, p.seq, l, Math.min(p.qty, left) || p.qty); left -= p.qty; } }
     if (left > 0 || !(l.pulls || []).length) add("", Infinity, l, left > 0 ? left : l.qty);
@@ -756,8 +827,8 @@ function pickByBin(o, opts) {
   const det = l => setOf(l) + (numOf(l) ? " #" + numOf(l) : "") + " · " + condOf(l);
   const small = c.size !== DEFAULT_SIZE;
   const pages = groupPages(paginateBy(items, it => it.head ? (c.size === "label4x6" ? 22 : 26)
-    : c.size === "label4x6" ? 34 + 15 * (wraps(it.row.l.name + " " + shortTags(it.row.l).join(" "), 30) - 1)
-    : 39 + 17 * (wraps(it.row.l.name + " " + shortTags(it.row.l).join(" "), 75) - 1), lessRoom(roomFor(c, {
+    : (it.row.note ? noteH(c, it.row.l, c.size === "label4x6" ? 30 : 75) : 0) + (c.size === "label4x6" ? 34 + 15 * (wraps(it.row.l.name + " " + shortTags(it.row.l).join(" "), 30) - 1)
+    : 39 + 17 * (wraps(it.row.l.name + " " + shortTags(it.row.l).join(" "), 75) - 1)), lessRoom(roomFor(c, {
     letter: { first: { end: 700, more: 750 }, next: { end: 790, more: 840 } },
     half: { first: { end: 285, more: 310 }, next: { end: 365, more: 390 } },
     label4x6: { first: { end: 360, more: 400 }, next: { end: 425, more: 460 } }
@@ -771,7 +842,7 @@ function pickByBin(o, opts) {
     const rows = its.map(it => it.head
       ? "<tr class='bin'><td colspan='3'>" + esc(it.head) + (it.cont ? " (continued)" : "") + "</td></tr>"
       : "<tr><td class='c'><span class='bx'></span></td><td class='q'>" + cqty(it.row.qty) + "</td><td><div class='nm'>" + esc(it.row.l.name) +
-        shortTags(it.row.l).map(ctag).join("") + "</div><div class='det'>" + esc(det(it.row.l)) + "</div></td></tr>").join("");
+        shortTags(it.row.l).map(ctag).join("") + "</div>" + (it.row.note ? noteHtml(it.row.l) : "") + "<div class='det'>" + esc(det(it.row.l)) + "</div></td></tr>").join("");
     // Half sheet and label: the same facts on three lines, beside a smaller QR.
     const who = small
       ? "<b>" + esc(c.ship.name || "") + "</b><br>" + [place, esc(c.method)].filter(Boolean).join(" · ") + "<br>" +
@@ -807,22 +878,22 @@ const BYBIN_CSS = ".dz-bybin .band{display:flex;justify-content:space-between;al
 function receipt(o, opts) {
   const c = context(o, opts);
   const det = l => [setOf(l) + (numOf(l) ? " " + numOf(l) : ""), condShort(l)].concat(shortTags(l).map(t => t === "ETCHED" ? "ETCH" : t)).join(" ");
-  const item = l => "<div class='item'><div class='n'>" + (Number(l.qty) > 1 ? esc(l.qty) + " × " : "") + esc(l.name) + "</div>" +
+  const item = l => "<div class='item'><div class='n'>" + (Number(l.qty) > 1 || l.short ? esc(l.qty) + " × " : "") + esc(l.name) + "</div>" + noteHtml(l) +
     "<div class='row'><span>" + esc(det(l)) + "</span><span>" + money(lineTotal(l)) + "</span></div></div>";
   // Half sheet: the receipt runs down two columns side by side (one long
   // column of twice the height, less a row lost at the break).
-  const nm = l => (Number(l.qty) > 1 ? l.qty + " × " : "") + l.name;
-  const pages = paginateBy(c.byName, c.size === "label4x6" ? l => 35 + 15 * (wraps(nm(l), 46) - 1)
-    : c.size === "half" ? l => 39 + 16 * (wraps(nm(l), 40) - 1)
-    : l => 42 + 18 * (wraps(nm(l), 46) - 1), lessRoom(roomFor(c, {
+  const nm = l => (Number(l.qty) > 1 || l.short ? l.qty + " × " : "") + l.name;
+  const pages = paginateBy(c.byName, c.size === "label4x6" ? l => 35 + 15 * (wraps(nm(l), 46) - 1) + noteH(c, l, 46)
+    : c.size === "half" ? l => 39 + 16 * (wraps(nm(l), 40) - 1) + noteH(c, l, 40)
+    : l => 42 + 18 * (wraps(nm(l), 46) - 1) + noteH(c, l, 46), lessRoom(roomFor(c, {
     letter: { first: { end: 470, more: 680 }, next: { end: 600, more: 800 } },
     half: { first: { end: 450, more: 660 }, next: { end: 560, more: 780 } },
     label4x6: { first: { end: 150, more: 345 }, next: { end: 265, more: 470 } }
-  }), c.size !== "label4x6" ? {} : {
+  }), c.size !== "label4x6" ? { end: c.refund ? 20 : 0 } : {
     // Label: the centred store name, the ship-to lines and the thanks line wrap.
     first: (wraps(c.store, 32) - 1) * 21 + (linesIn(addressLines(c.ship), 46) - 3) * 15,
     next: (wraps(c.store, 32) - 1) * 21,
-    end: (wraps("Thanks for buying from " + c.store + ".", 46) - 1) * 15
+    end: (wraps("Thanks for buying from " + c.store + ".", 46) - 1) * 15 + (c.refund ? 17 : 0)
   }));
   const n = pages.length;
   return pages.map((rows, i) => {
@@ -836,6 +907,7 @@ function receipt(o, opts) {
       ? "<div class='rule'></div><div class='row'><span>Subtotal</span><span>" + money(c.pay.subtotal) + "</span></div>" +
         "<div class='row'><span>Shipping</span><span>" + money(c.pay.shipping) + "</span></div>" +
         "<div class='row big'><span>TOTAL</span><span>" + money(c.pay.total) + "</span></div>" +
+        (c.refund ? "<div class='row'><span>" + refundLabel(c) + "</span><span>" + refundAmt(c) + "</span></div>" : "") +
         "<div class='row'><span>Cards</span><span>" + c.items + "</span></div><div class='rule'></div>" +
         "<div class='ctr'>Thanks for buying from " + esc(c.store) + ".</div>" +
         "<div class='qr'>" + qrSvg(buyerUrl(c.id), 62) + "</div><div class='ctr sm'>Your order on Mana Pool</div>"
@@ -877,7 +949,7 @@ function bySet(o, opts) {
   }
   const lab = c.size === "label4x6";
   const pages = groupPages(paginateBy(items, it => it.head ? (lab ? 26 : 31)
-    : (Number(it.row.qty) > 1 ? 6 : 0) + (lab ? 22 + 15 * (wraps(it.row.name + " " + shortTags(it.row).join(" "), 32) - 1)
+    : (Number(it.row.qty) > 1 ? 6 : 0) + noteH(c, it.row, lab ? 32 : 62) + (lab ? 22 + 15 * (wraps(it.row.name + " " + shortTags(it.row).join(" "), 32) - 1)
     : 24 + 17 * (wraps(it.row.name + " " + shortTags(it.row).join(" "), 62) - 1)), lessRoom(roomFor(c, {   // a ×N badge makes a row taller
     letter: { first: { end: 640, more: 700 }, next: { end: 770, more: 830 } },
     half: { first: { end: 270, more: 330 }, next: { end: 325, more: 385 } },
@@ -900,7 +972,7 @@ function bySet(o, opts) {
       } else {
         if (!open) { html += "<table>"; open = true; }
         const l = it.row;
-        html += "<tr><td class='no'>" + (numOf(l) ? "#" + esc(numOf(l)) : "") + "</td><td>" + esc(l.name) + shortTags(l).map(ctag).join("") + "</td>" +
+        html += "<tr><td class='no'>" + (numOf(l) ? "#" + esc(numOf(l)) : "") + "</td><td>" + esc(l.name) + shortTags(l).map(ctag).join("") + noteHtml(l) + "</td>" +
           "<td class='cd'>" + esc(condShort(l)) + "</td><td class='q'>" + cqty(l.qty) + "</td></tr>";
       }
     }
@@ -941,10 +1013,10 @@ const BYSET_CSS = ".dz-byset .hdr{display:flex;justify-content:space-between;ali
 
 function shortThanks(o, opts) {
   const c = context(o, opts);
-  const item = l => "<li><span class='bx'></span><span class='tx'>" + (Number(l.qty) > 1 ? "<b>" + esc(l.qty) + " ×</b> " : "") + esc(l.name) +
-    shortTags(l).map(ctag).join("") + "<br><small>" + esc(setOf(l) + (numOf(l) ? " #" + numOf(l) : "") + " · " + condOf(l)) + "</small></span></li>";
-  const pages = paginateBy(c.byName, c.size === "label4x6" ? l => 34 + 15 * (wraps(l.name + " " + shortTags(l).join(" "), 34) - 1)
-    : l => 38 + 17 * (wraps(l.name + " " + shortTags(l).join(" "), 80) - 1), lessRoom(roomFor(c, {
+  const item = l => "<li><span class='bx'></span><span class='tx'>" + (Number(l.qty) > 1 || l.short ? "<b>" + esc(l.qty) + " ×</b> " : "") + esc(l.name) +
+    shortTags(l).map(ctag).join("") + noteHtml(l) + (l.short ? "" : "<br>") + "<small>" + esc(setOf(l) + (numOf(l) ? " #" + numOf(l) : "") + " · " + condOf(l)) + "</small></span></li>";
+  const pages = paginateBy(c.byName, c.size === "label4x6" ? l => 34 + 15 * (wraps(l.name + " " + shortTags(l).join(" "), 34) - 1) + noteH(c, l, 34)
+    : l => 38 + 17 * (wraps(l.name + " " + shortTags(l).join(" "), 80) - 1) + noteH(c, l, 80), lessRoom(roomFor(c, {
     letter: { first: { end: 720, more: 770 }, next: { end: 770, more: 820 } },
     half: { first: { end: 325, more: 345 }, next: { end: 360, more: 380 } },
     label4x6: { first: { end: 315, more: 405 }, next: { end: 355, more: 440 } }

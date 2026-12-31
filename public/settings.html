@@ -47,6 +47,14 @@
         </div>
         <div class="hint" id="digestHint" style="margin-top:0" data-hosted-only>Each morning: what you did in Grimoire the day before, how your
           collection moved, watch-list targets hit, and what's new in the app. Skipped on days with nothing to say.</div>
+        <div class="form-row dg-switch" data-desktop-only hidden>
+          <label class="row"><input type="checkbox" id="digestAppOn"> <svg class=ic aria-hidden=true><use href=/icons/sprite.svg#mail></use></svg> Daily digest</label>
+          <span class="spacer"></span>
+          <button id="digestAppLast" class="small ghost" type="button" hidden>Open the last digest</button>
+        </div>
+        <div class="hint dg-switch-hint" data-desktop-only hidden>On any morning with something to say, a short summary of your previous
+          day leads the Dashboard: your collection, orders that went out, watch-list targets hit, what you did and what's new.
+          Nothing is emailed: it stays on this computer.</div>
         <div id="notifications" style="margin-top:12px">
           <div class="form-row" style="margin:0;align-items:center"><span><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#bell></use></svg> <b>Notifications</b> <span class="muted">(the bell at the top of every page)</span></span></div>
           <div id="notifGroups" class="notif-groups"></div>
@@ -541,6 +549,7 @@
 <script src="/js/core.js"></script>
 <script src="/js/glossary.js"></script>
 <script src="/js/ui.js"></script>
+<script src="/js/digestView.js"></script>
 <script src="/js/vendor/qrcode.js"></script>
 <script src="/settings.page.js"></script>
 </body>

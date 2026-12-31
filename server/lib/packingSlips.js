@@ -232,10 +232,12 @@ function sampleOrder(now) {
 }
 
 /* The sample order's own made-up pick ticket, so the test slip and Settings'
-   preview show what a design does with bins. Real slips only ever show an
-   order's real ticket (slipBins.js). */
+   preview show what a design does with bins, and with a line the ticket
+   was short (#600: one of the two Lightning Bolts). Real slips only ever
+   show an order's real ticket (slipBins.js). */
 function sampleExtras() {
-  return { ticket: "PICK-0000-0000", bins: [[{ name: "A-01", seq: 1, qty: 2 }], [{ name: "A-02", seq: 2, qty: 1 }], [{ name: "B-01", seq: 3, qty: 1 }]] };
+  return { ticket: "PICK-0000-0000", bins: [[{ name: "A-01", seq: 1, qty: 2 }], [{ name: "A-02", seq: 2, qty: 1 }], [{ name: "B-01", seq: 3, qty: 1 }]],
+    shorts: [1, 0, 0] };
 }
 
 /* ------------------------------ Running ------------------------------ */
