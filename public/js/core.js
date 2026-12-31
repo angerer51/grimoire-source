@@ -136,8 +136,9 @@ window.G = (function () {
      coworker hiding it doesn't hide it for the whole Store.
      dashTiles (#298): the Dashboard's tile layout, see dashLayout().
      whatsNewDone (#455): ids of the "What's new" tutorials this person has
-     finished (UI.whatsNew), so each plays once per person, on any device. */
-  const PERSONAL_KEYS = ["simpleMode", "chime", "chimeMin", "nextStepsDismissed", "dashTiles", "whatsNewDone"];
+     finished (UI.whatsNew), so each plays once per person, on any device.
+     whatsNewLater (#460): { id: "YYYY-MM-DD" }, the day each reminder last showed. */
+  const PERSONAL_KEYS = ["simpleMode", "chime", "chimeMin", "nextStepsDismissed", "dashTiles", "whatsNewDone", "whatsNewLater"];
   let personal = null;
 
   const LANG_NAMES = {

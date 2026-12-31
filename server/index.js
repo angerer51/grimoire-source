@@ -77,7 +77,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.30-02";
+const VERSION = "2026.12.30-03";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -652,7 +652,9 @@ route("POST", "/api/prefs/personal", async ({ req, res, user }) => {
       if (body.onlyIfUnset === true && cur[k] !== undefined) continue;
       // #455: finished "What's new" tutorials only ever add up, so a tab that
       // loaded before another tab finished one can't drop it.
-      cur[k] = k === "whatsNewDone" ? orgs.whatsNewClean([].concat(cur[k] || [], v)) : v;
+      // #460: a reminder's last-shown day only ever moves forward, the same way.
+      cur[k] = k === "whatsNewDone" ? orgs.whatsNewClean([].concat(cur[k] || [], v))
+        : k === "whatsNewLater" ? orgs.whatsNewLaterMerge(cur[k], v) : v;
     }
     p.uiPrefs = cur;
   });

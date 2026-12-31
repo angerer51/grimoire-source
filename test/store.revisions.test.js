@@ -261,7 +261,7 @@ test("#159: who may replace a Store's inventory, and which settings each role's 
   assert.equal(orgs.canReplaceInventory(personal, "p"), true, "personal accounts are unaffected");
 
   assert.deepEqual(orgs.lockedSettingKeys(personal, "p"), []);
-  assert.deepEqual(orgs.lockedSettingKeys(manager, "store:x").sort(), ["chime", "chimeMin", "dashTiles", "nextStepsDismissed", "simpleMode", "whatsNewDone"]);
+  assert.deepEqual(orgs.lockedSettingKeys(manager, "store:x").sort(), ["chime", "chimeMin", "dashTiles", "nextStepsDismissed", "simpleMode", "whatsNewDone", "whatsNewLater"]);
   const st = orgs.lockedSettingKeys(staff, "store:x");
   for (const k of ["autoPutaway", "lotAllocation", "defaultCondition", "moversDays", "cycleCountSampleSize",
     "cycleCountErrorThreshold", "shipping", "simpleMode", "chime", "chimeMin", "nextStepsDismissed", "dashTiles"]) assert.ok(st.includes(k), k);

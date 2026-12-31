@@ -112,7 +112,8 @@ const STORE_DEFAULT_KEYS = ["autoPutaway", "lotAllocation", "defaultCondition",
 // nextStepsDismissed (#244): the Dashboard's "Next steps", hidden per person.
 // dashTiles (#298): the Dashboard's tile layout, per person.
 // whatsNewDone (#455): the "What's new" tutorials this person has finished.
-const PERSONAL_PREF_KEYS = ["simpleMode", "chime", "chimeMin", "nextStepsDismissed", "dashTiles", "whatsNewDone"];
+// whatsNewLater (#460): the day each reminder tutorial last showed.
+const PERSONAL_PREF_KEYS = ["simpleMode", "chime", "chimeMin", "nextStepsDismissed", "dashTiles", "whatsNewDone", "whatsNewLater"];
 const isStoreDoc = docOwner => typeof docOwner === "string" && docOwner.startsWith("store:");
 function canReplaceInventory(user, docOwner) {
   return !isStoreDoc(docOwner) || isOrgManager(user);
@@ -180,7 +181,30 @@ function personalPrefsFrom(body) {
   // whatsNewClean: bad or repeated ids dropped, the newest WHATS_NEW_MAX kept
   // (60 x 32 characters stays well inside the route's 4 KB body).
   if (Array.isArray(body.whatsNewDone)) out.whatsNewDone = whatsNewClean(body.whatsNewDone);
+  // #460: { id: "YYYY-MM-DD" }, the day each reminder last showed. Same rules
+  // as ui.js whatsNewLaterClean (20 x ~47 characters, inside the 4 KB too).
+  if (body.whatsNewLater && typeof body.whatsNewLater === "object" && !Array.isArray(body.whatsNewLater)) {
+    out.whatsNewLater = whatsNewLaterClean(body.whatsNewLater);
+  }
   return out;
+}
+const WHATS_NEW_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const WHATS_NEW_LATER_MAX = 20;
+function whatsNewLaterClean(obj) {
+  const out = {};
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return out;
+  const keep = Object.keys(obj).filter(id => WHATS_NEW_ID.test(id) && typeof obj[id] === "string" && WHATS_NEW_DAY.test(obj[id]));
+  for (const id of keep.slice(-WHATS_NEW_LATER_MAX)) out[id] = obj[id];
+  return out;
+}
+/* #460: a save's whatsNewLater merged into the stored one, keeping the later
+   day per reminder, so a tab that loaded earlier can't bring one back sooner. */
+function whatsNewLaterMerge(cur, incoming) {
+  const out = whatsNewLaterClean(cur);
+  for (const [id, day] of Object.entries(whatsNewLaterClean(incoming))) {
+    if (!out[id] || day > out[id]) out[id] = day;
+  }
+  return whatsNewLaterClean(out);
 }
 const DASH_TILE_ID = /^[a-z][a-zA-Z0-9-]{0,31}$/;
 const DASH_TILES_MAX = 60;
@@ -354,6 +378,6 @@ async function membersOfOrg(orgId) {
 module.exports = {
   listOrgs, orgById, listAllStores, storeById, storesOfOrg, archivedStoresOfOrg, filterStoreIds, memberStoreIds,
   accessibleStores, canAccessStore, isOrgManager, isOrgOwner, memberChangeProblem, checkOrgInviteAtUse,
-  canReplaceInventory, lockedSettingKeys, personalPrefsFrom, whatsNewClean, staffBigDropEntry, STORE_DEFAULT_KEYS, PERSONAL_PREF_KEYS,
+  canReplaceInventory, lockedSettingKeys, personalPrefsFrom, whatsNewClean, whatsNewLaterClean, whatsNewLaterMerge, staffBigDropEntry, STORE_DEFAULT_KEYS, PERSONAL_PREF_KEYS,
   resolveDocOwner, createOrg, addStore, renameStore, archiveStore, restoreStore, membersOfOrg
 };

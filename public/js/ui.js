@@ -4305,12 +4305,20 @@ window.UI = (function () {
                  misses only accounts made in between, so move the date.
        audience  a WHATS_NEW_AUDIENCE key
        steps may also carry textMember and imgMember (wording and picture for a store's manager or staff)
-                 and action { label, href, ownerOnly } (a link beside Next) (#584)
+                 and action { label, href, ownerOnly } (a link beside Next) (#584);
+                 action.here (#460) opens it in this tab and closes the cards
        title, summary (one sentence, for the Help list)
        hosted    optional: true for a tutorial about something only the hosted
                  site has; desktop Grimoire (#519) never shows or lists it
        desktop   optional: true for one about something only desktop Grimoire
                  has (#546); the hosted site never shows or lists it
+       remind    optional (#460): a reminder, not news. It ignores `released`
+                 (new accounts get it too), comes back this many days after it
+                 last showed (whatsNewLater, a personal pref, set as it shows)
+                 until its audience stops fitting, and offers "Don't remind me",
+                 which ends it for good (whatsNewDone). X and Esc close it from
+                 its second showing on. It plays after the news, on its own.
+       eyebrow   optional: the label above the title instead of "What's new"
        steps     2-4 of { img, w, h, alt, text }: a WebP under /img/ (from
                  tools/screenshot.js on a scratch server, never live data)
                  and a sentence or two. */
@@ -4478,6 +4486,22 @@ window.UI = (function () {
         { img: "/img/whats-new-pick-home-3.webp", w: 760, h: 155,
           alt: "Dashboard to-dos: 1 order picked, waiting to ship, and 1 order picked over a week ago and not shipped yet.",
           text: "The Dashboard tells you about an order picked over a week ago and still not shipped, and a Manapool order already shipped on Manapool, so you can mark it shipped here and its cards come off stock." }
+      ] },
+    // #460: a reminder to turn on two-factor sign-in, every 30 days until it's on (hosted site only).
+    { id: "two-factor", released: "2026-12-30", audience: "no2fa", hosted: true, remind: 30, eyebrow: "Account security",
+      title: "Turn on two-factor sign-in",
+      summary: "Why and how to turn on two-factor sign-in, so a stolen password alone can't get into your account. A reminder every 30 days until it's on.",
+      steps: [
+        { img: "/img/whats-new-2fa-1.webp", w: 746, h: 84,
+          alt: "Settings, Account tab: Two-factor sign-in, off, with a Turn on button.",
+          text: "With two-factor sign-in on, a stolen or guessed password alone can't get into your account: your inventory, your sales and your Mana Pool connection. After your password, Grimoire also asks for a 6-digit code from your phone. It's suggested, not required." },
+        { img: "/img/whats-new-2fa-2.webp", w: 460, h: 416,
+          alt: "Scan this with your authenticator app: a QR code, the same key as text, and a box for the 6-digit code.",
+          text: "First get an authenticator app on your phone: Google Authenticator, Microsoft Authenticator, Authy or 1Password. Then in Settings, Account tab, Two-factor sign-in, press Turn on and enter your password. Scan the QR code with the app and type the 6-digit code it shows." },
+        { img: "/img/whats-new-2fa-3.webp", w: 460, h: 395,
+          alt: "Two-factor is on: ten recovery codes, with Copy and Download .txt buttons.",
+          text: "Grimoire then shows 10 recovery codes, once. Each signs you in once if you lose your phone, so copy or download them and keep them somewhere safe, away from the phone. Lost the phone and the codes too? Ask the site's administrator to reset two-factor for you.",
+          action: { label: "Open Settings → Account", href: "/settings.html#tab=account", here: true } }
       ] }
   ];
   /* Who each tutorial is for: async, asked at most once per page load. */
@@ -4494,7 +4518,9 @@ window.UI = (function () {
     // (before that, Connect Mana Pool can't work, so the tutorial waits, unseen).
     manapoolApp: async () => mpSeller(true),
     // #546: desktop Grimoire's administrator, who alone sees Settings -> Backup.
-    desktopAdmin: async () => !!G.desktop && !!G.isAdmin
+    desktopAdmin: async () => !!G.desktop && !!G.isAdmin,
+    // #460: anyone signed in without two-factor sign-in on (the 2FA reminder).
+    no2fa: async () => !!G.me && !G.me.twoFactor
   };
   async function mpSeller(needApp) {
     if (G.simpleMode) return false;
@@ -4516,13 +4542,32 @@ window.UI = (function () {
     }
     return out.slice(-WHATS_NEW_MAX);
   }
+  /* #460: whatsNewLater, { id: "YYYY-MM-DD" }, the day each reminder last showed.
+     Same rules as the server's orgs.whatsNewLaterClean. */
+  const WHATS_NEW_DAY = /^\d{4}-\d{2}-\d{2}$/;
+  const WHATS_NEW_LATER_MAX = 20;
+  function whatsNewLaterClean(obj) {
+    const out = {};
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return out;
+    const keep = Object.keys(obj).filter(id => WHATS_NEW_ID.test(id) && typeof obj[id] === "string" && WHATS_NEW_DAY.test(obj[id]));
+    for (const id of keep.slice(-WHATS_NEW_LATER_MAX)) out[id] = obj[id];
+    return out;
+  }
   /* The tutorials in `list` not finished yet (`done`) for an account made before
-     each one's released day (no or a bad createdAt counts as an old account). */
-  function whatsNewDue(list, done, createdAt) {
+     each one's released day (no or a bad createdAt counts as an old account).
+     A reminder (t.remind, #460) skips the released rule and is due when it never
+     showed, or `remind` days have passed since the day in `later`. */
+  function whatsNewDue(list, done, createdAt, later, now) {
     const fin = new Set(whatsNewClean(done));
     const made = Date.parse(createdAt);
     const cutoff = t => Date.parse(t.released + "T00:00:00Z");
-    return list.filter(t => !fin.has(t.id) && !(made >= cutoff(t)));
+    const shown = whatsNewLaterClean(later);
+    const at = typeof now === "number" ? now : Date.now();
+    return list.filter(t => {
+      if (fin.has(t.id)) return false;
+      if (t.remind) return !shown[t.id] || at >= Date.parse(shown[t.id] + "T00:00:00Z") + t.remind * 86400000;
+      return !(made >= cutoff(t));
+    });
   }
   function whatsNewModal() {
     let el = $("whatsNewModal");
@@ -4538,6 +4583,7 @@ window.UI = (function () {
       '<figure class="wn-shot"><img id="wnImg" alt=""></figure>' +
       '<p class="wn-text" id="wnText"></p>' +
       '<div class="modal-actions"><button type="button" class="ghost" id="wnBack">' + icon("arrow-left") + " Back</button>" +
+      '<button type="button" class="ghost" id="wnNever" hidden>Don\'t remind me</button>' +
       '<span class="spacer"></span><a class="wn-action" id="wnAction" target="_blank" rel="noopener" hidden></a>' +
       '<button type="button" class="primary" id="wnNext"></button></div></div>';
     // A replay closes on an outside click; a first showing doesn't (data-must-finish, Esc too).
@@ -4547,7 +4593,9 @@ window.UI = (function () {
   }
   /* Plays tutorials one after another. o.must: Done is the only way out (a
      first showing); otherwise X, Esc and an outside click close it (a replay).
-     o.onDone(t) runs as each one is finished. Resolves once it's closed. */
+     o.onDone(t) runs as each one is finished. o.never(t) (#460, a reminder):
+     a "Don't remind me" button on every card runs it and closes the cards.
+     Resolves once it's closed. */
   function playWhatsNew(list, o) {
     const opts = o || {};
     const todo = (list || []).filter(t => t && Array.isArray(t.steps) && t.steps.length);
@@ -4555,6 +4603,7 @@ window.UI = (function () {
     const el = whatsNewModal();
     if (opts.must) el.setAttribute("data-must-finish", ""); else el.removeAttribute("data-must-finish");
     $("wnClose").hidden = !!opts.must;
+    $("wnNever").hidden = !opts.never;
     // Fetch every picture now, so Next never waits on one.
     todo.forEach(t => t.steps.forEach(s => { try { new Image().src = s.img; } catch (e) { /* drawn anyway */ } }));
     let ti = 0, si = 0, ended = false;
@@ -4562,7 +4611,7 @@ window.UI = (function () {
       const end = () => { if (ended) return; ended = true; onClose("whatsNewModal", null); resolve(); };
       const draw = () => {
         const t = todo[ti], s = t.steps[si];
-        $("wnEyebrow").textContent = "What's new" + (todo.length > 1 ? " · " + (ti + 1) + " of " + todo.length : "");
+        $("wnEyebrow").textContent = (t.eyebrow || "What's new") + (todo.length > 1 ? " · " + (ti + 1) + " of " + todo.length : "");
         $("wnCount").textContent = (si + 1) + " of " + t.steps.length;
         $("wnTitle").textContent = t.title;
         const img = $("wnImg");
@@ -4580,7 +4629,13 @@ window.UI = (function () {
         if (shot.w && shot.h) { img.width = shot.w; img.height = shot.h; }
         const act = s.action && !(s.action.ownerOnly && member) ? s.action : null;
         $("wnAction").hidden = !act;
-        if (act) { $("wnAction").innerHTML = esc(act.label) + " " + icon("external-link"); $("wnAction").href = act.href; }
+        if (act) {
+          $("wnAction").innerHTML = esc(act.label) + " " + icon(act.here ? "arrow-right" : "external-link");
+          $("wnAction").href = act.href;
+          // #460: action.here goes there in this tab and closes the cards.
+          if (act.here) $("wnAction").removeAttribute("target"); else $("wnAction").setAttribute("target", "_blank");
+          $("wnAction").onclick = act.here ? () => { end(); hideModal("whatsNewModal"); } : null;
+        }
         $("wnBack").hidden = si === 0;
         $("wnNext").innerHTML = si < t.steps.length - 1 ? "Next " + icon("arrow-right") : "Done";
         setTimeout(() => { try { $("wnNext").focus(); } catch (e) {} }, 0);
@@ -4595,6 +4650,11 @@ window.UI = (function () {
         hideModal("whatsNewModal");
       };
       $("wnClose").onclick = () => hideModal("whatsNewModal");
+      $("wnNever").onclick = () => {
+        if (opts.never) { try { opts.never(todo[ti]); } catch (e) { console.error(e); } }
+        end();
+        hideModal("whatsNewModal");
+      };
       onClose("whatsNewModal", end);
       draw();
       showModal("whatsNewModal", "wnNext");
@@ -4608,7 +4668,8 @@ window.UI = (function () {
   async function whatsNewOnLoad() {
     try {
       if (!G.me || location.pathname === "/tutorial.html") return;
-      const due = whatsNewDue(whatsNewHere(), G.pref("whatsNewDone"), G.me.createdAt);
+      const later = whatsNewLaterClean(G.pref("whatsNewLater"));
+      const due = whatsNewDue(whatsNewHere(), G.pref("whatsNewDone"), G.me.createdAt, later);
       if (!due.length) return;
       const asked = new Map(), fits = [];
       for (const t of due) {
@@ -4618,8 +4679,22 @@ window.UI = (function () {
         }
         if (asked.get(t.audience)) fits.push(t);
       }
-      if (fits.length) await playWhatsNew(fits, { must: true, onDone: t => markWhatsNewDone(t.id) });
+      const news = fits.filter(t => !t.remind);
+      if (news.length) await playWhatsNew(news, { must: true, onDone: t => markWhatsNewDone(t.id) });
+      // #460: reminders after the news, each on its own. Its day is saved as it shows, so
+      // Done, X, a reload or its own link all mean "again in `remind` days".
+      for (const t of fits.filter(x => x.remind)) {
+        const again = !!later[t.id];
+        putOffWhatsNew(t.id);
+        await playWhatsNew([t], { must: !again, never: x => markWhatsNewDone(x.id) });
+      }
     } catch (e) { console.error(e); }
+  }
+  /* #460: a reminder showed today. Only ever moves the day forward (the server too). */
+  function putOffWhatsNew(id) {
+    const later = whatsNewLaterClean(G.pref("whatsNewLater"));
+    later[id] = new Date().toISOString().slice(0, 10);
+    return Promise.resolve(G.setPersonalPrefs({ whatsNewLater: whatsNewLaterClean(later) })).catch(() => {});
   }
   // The tutorials for this kind of server: desktop Grimoire (#519) skips hosted-only ones,
   // the hosted site desktop-only ones (#546).
@@ -4629,9 +4704,10 @@ window.UI = (function () {
     list: () => whatsNewHere().reverse().map(t => ({ id: t.id, title: t.title, summary: t.summary, released: t.released, steps: t.steps.length })),
     replay: id => {
       const t = WHATS_NEW.find(x => x.id === id);
-      return t ? playWhatsNew([t], { onDone: x => markWhatsNewDone(x.id) }) : Promise.resolve();
+      // #460: replaying a reminder changes nothing; Done there isn't "Don't remind me".
+      return t ? playWhatsNew([t], { onDone: x => { if (!x.remind) markWhatsNewDone(x.id); } }) : Promise.resolve();
     },
-    due: whatsNewDue, clean: whatsNewClean, onLoad: whatsNewOnLoad
+    due: whatsNewDue, clean: whatsNewClean, laterClean: whatsNewLaterClean, onLoad: whatsNewOnLoad
   };
 
   /* Every page ends with UI.boot(fn). It mounts the chrome, loads the collection,

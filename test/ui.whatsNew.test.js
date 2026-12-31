@@ -22,7 +22,7 @@ const SHIP = "shipping-costs";
 const withShip = (prefs, due, ptDue, mpcDue, rpDue, mpaDue, daDue) => {
   const p = Object.assign({}, prefs || {});
   p.whatsNewDone = [].concat(p.whatsNewDone || [], due ? [] : [SHIP], ptDue ? [] : [PT], mpcDue ? [] : [MPC], rpDue ? [] : [RP],
-    mpaDue ? [] : [MPA], daDue ? [] : [DA], [MPP, SD, SS, PH]);
+    mpaDue ? [] : [MPA], daDue ? [] : [DA], [MPP, SD, SS, PH, TF]);
   return p;
 };
 // #497: the third tutorial, also treated as finished here (it has its own test below).
@@ -43,7 +43,9 @@ const SS = "slip-sizes";
 const DA = "desktop-app";
 // #397: picked cards wait in PICK, always finished here too (a plain step-card tutorial).
 const PH = "pick-home";
-const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP && x !== SD && x !== SS && x !== DA && x !== PH);
+// #460: the two-factor reminder, always "Don't remind me" here (it has its own tests, ui.whatsNew2fa.test.js).
+const TF = "two-factor";
+const noPT = a => Array.from(a).filter(x => x !== PT && x !== MPC && x !== RP && x !== MPA && x !== MPP && x !== SD && x !== SS && x !== DA && x !== PH && x !== TF);
 const OLD = "2026-01-01T00:00:00Z";
 
 async function open(o) {
