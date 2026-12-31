@@ -26,8 +26,9 @@ function deferred() {
 }
 
 function page(routes) {
-  const pg = loadPage("movers.page.js", { scripts: ["js/moversPicks.js"], routes });
+  const pg = loadPage("movers.page.js", { scripts: ["js/priceRuleEngine.js", "js/moversPicks.js"], routes });
   pg.$("days").value = "7";
+  pg.$("costDir").value = "all";
   pg.$("vendor").value = "tcg";
   pg.$("exCategory").value = "valueUp";
   pg.$("portDays").value = "90";
@@ -641,4 +642,116 @@ test("Selling fast: sorting by Listed supply reorders the cards by their biggest
   head.closest = () => ({ cellIndex: 8 });
   await head.fire("click");
   assert.deepEqual(order(), ["TP", "IS"], "biggest supply drop first");
+});
+
+/* #399: Vs cost - profit against the cost basis, before Mana Pool fees. */
+function costRow(name, then, now, avgCost, costQty, over) {
+  return Object.assign(row(name, "tcg"), { then, now, delta: now - then, pct: (now - then) / then * 100,
+    valueDelta: (now - then) * 2, avgCost, costQty }, over);
+}
+const COST_ROWS = () => [
+  costRow("Gain Kept", 10, 15, 10, 2),          // up, +50%
+  costRow("Fall Kept", 14, 12, 10, 2),          // down, still +20%
+  costRow("Fall Under", 9, 8, 10, 2),           // down, -20%
+  costRow("Rise Under", 5, 6, 10, 2),           // up, -40%
+  costRow("Even Card", 9, 10, 10, 2),           // break-even: not profitable
+  costRow("Free Card", 2, 3, 0, 1),             // a real $0 cost: profitable
+  costRow("No Cost", 4, 5, null, 0)             // no cost entered: never either
+];
+async function costPage(rows, over) {
+  const pg = page(url => url.startsWith("/api/prices/movers")
+    ? Object.assign(moversBody(rows || COST_ROWS()), over) : { points: [] });
+  await pg.boot();
+  return pg;
+}
+const rowHtml = (pg, name) => pg.$("moveBody").children.map(tr => tr.innerHTML).find(h => h.includes(name));
+const shownNames = pg => pg.$("moveBody").children.map(tr => (/(Gain Kept|Fall Kept|Fall Under|Rise Under|Even Card|Free Card|No Cost)/.exec(tr.innerHTML) || [])[1]).sort();
+async function setSel(pg, id, v) { pg.$(id).value = v; await pg.$(id).fire("change"); }
+
+test("Vs cost (#399): each row says profitable or not and by how much; a $0 cost is real, no cost is a dash", async () => {
+  const pg = await costPage();
+  const cells = pg.$("moveBody").children.map(tr => tr.innerHTML).join("\n");
+  assert.match(cells, /class="num pos" data-v="50" title="Profitable: [^"]*\$15\.00[^"]*\$10\.00 a copy, before Mana Pool fees\.">▲ \+50\.0%<div[^>]*>\+\$5\.00 ea\.<\/div>/);
+  assert.match(cells, /class="num pos" data-v="20"[^>]*>▲ \+20\.0%/);
+  assert.match(cells, /class="num neg" data-v="-20"[^>]*>▼ -20\.0%<div[^>]*>-\$2\.00 ea\./);
+  assert.match(cells, /class="num " data-v="0" title="Break-even, so not profitable[^"]*">break-even<\/td>/);
+  assert.match(cells, /class="num pos" data-v="Infinity"[^>]*>▲ \$0 cost<div[^>]*>\+\$3\.00 ea\./, "a $0 cost beats any price");
+  assert.match(cells, /data-v="" title="No cost entered, so neither profitable nor unprofitable\."><span class="muted">—/);
+});
+
+test("Vs cost (#399): the filter keeps profitable or unprofitable stock, combines with gainers/fallers and counts what had no cost", async () => {
+  const pg = await costPage();
+  await setSel(pg, "costDir", "profit");
+  assert.deepEqual(shownNames(pg), ["Fall Kept", "Free Card", "Gain Kept"]);
+  assert.match(pg.$("moveHdr").textContent, /3 printings moved .* · 1 held printing with no cost entered left out$/);
+  await setSel(pg, "costDir", "loss");
+  assert.deepEqual(shownNames(pg), ["Even Card", "Fall Under", "Rise Under"], "break-even is unprofitable, as in the rule");
+  // Falling and still profitable; rising but still under cost.
+  await setSel(pg, "dir", "down");
+  await setSel(pg, "costDir", "profit");
+  assert.deepEqual(shownNames(pg), ["Fall Kept"]);
+  assert.doesNotMatch(pg.$("moveHdr").textContent, /left out/, "the uncosted card is a gainer, so Show already hid it");
+  await setSel(pg, "dir", "up");
+  await setSel(pg, "costDir", "loss");
+  assert.deepEqual(shownNames(pg), ["Even Card", "Rise Under"], "rising but still not above cost");
+  await setSel(pg, "dir", "all");
+  await setSel(pg, "costDir", "all");
+  assert.equal(shownNames(pg).length, 7, "off again: everything, no count");
+  assert.doesNotMatch(pg.$("moveHdr").textContent, /left out/);
+});
+
+test("Vs cost (#399): an Any printing card combines its costed printings; the column sorts there too", async () => {
+  const p = (set, then, now, avgCost, costQty) => Object.assign(costRow("Combo", then, now, avgCost, costQty), { set, key: set + "|1|en" });
+  const pg = await costPage([
+    p("aaa", 15, 16, 10, 1),     // +$6 on one copy
+    p("bbb", 4, 3, 4, 3),        // -$3 over three copies
+    p("ccc", 4, 5, null, 0),     // no cost: not in the sum
+    costRow("Loser", 9, 8, 10, 2)
+  ]);
+  await setSel(pg, "group", "card");
+  const combo = rowHtml(pg, "Combo");
+  // (16 + 9) - (10 + 12) = +$3 on $22 of cost, 4 costed copies.
+  assert.match(combo, /class="num pos" data-v="13\.64"[^>]*an average cost of \$5\.50 a copy[^>]*>▲ \+13\.6%<div[^>]*>\+\$0\.75 ea\./);
+  const head = pg.$("moveTable").tHead;
+  head.closest = () => ({ cellIndex: 13 });
+  const order = () => pg.$("moveBody").children.map(tr => /Combo/.test(tr.innerHTML) ? "C" : "L");
+  await head.fire("click");
+  assert.deepEqual(order(), ["L", "C"], "ascending: the loss first");
+  await head.fire("click");
+  assert.deepEqual(order(), ["C", "L"]);
+  // Filtering keeps only the printings that pass, so the card's figure agrees.
+  await setSel(pg, "costDir", "loss");
+  assert.match(rowHtml(pg, "Combo"), /data-v="-25"[^>]*>▼ -25\.0%/);
+});
+
+test("Vs cost (#399): the CSV has the answer, the dollars a copy and the percent (none for a $0 cost)", async () => {
+  const pg = await costPage();
+  let csv = null;
+  pg.sandbox.Blob = class { constructor(parts) { this.text = parts.join(""); } };
+  pg.G.downloadBlob = blob => { csv = blob.text; };
+  await pg.$("btnCsv").fire("click");
+  const lines = csv.split("\r\n").map(l => l.split(","));
+  const head = lines[0];
+  const get = (name, col) => lines.find(l => l[0] === name)[head.indexOf(col)];
+  assert.deepEqual(["Vs Cost", "Vs Cost Each", "Vs Cost Pct"].map(c => get("Gain Kept", c)), ["Profitable", "5.00", "50.00"]);
+  assert.deepEqual(["Vs Cost", "Vs Cost Each", "Vs Cost Pct"].map(c => get("Fall Under", c)), ["Unprofitable", "-2.00", "-20.00"]);
+  assert.deepEqual(["Vs Cost", "Vs Cost Each", "Vs Cost Pct"].map(c => get("Even Card", c)), ["Break-even", "0.00", "0.00"]);
+  assert.deepEqual(["Vs Cost", "Vs Cost Each", "Vs Cost Pct"].map(c => get("Free Card", c)), ["Profitable", "3.00", ""]);
+  assert.deepEqual(["Vs Cost", "Vs Cost Each", "Vs Cost Pct"].map(c => get("No Cost", c)), ["", "", ""]);
+});
+
+test("Vs cost (#399): Cardmarket's euros are never set against dollar costs", async () => {
+  const pg = await costPage(null, { vendor: "cm" });
+  assert.match(rowHtml(pg, "Gain Kept"), /data-v="" title="Cardmarket prices are in euros[^"]*"><span class="muted">—/);
+  await setSel(pg, "costDir", "profit");
+  assert.match(pg.$("moveBody").innerHTML, /Cardmarket prices are in euros and your costs are in dollars/);
+});
+
+test("Losing steam (#399): a card entered at a $0 cost is above cost; one with no cost isn't a pick", async () => {
+  const fading = (name, avgCost, costQty) => costRow(name, 10, 12, avgCost, costQty, { ma30: 11, ma60: 12, maDiff: -1, maPct: -8.3 });
+  const pg = await costPage([fading("Zero Cost", 0, 2), fading("Unknown Cost", null, 0)]);
+  await setSel(pg, "exCategory", "fading");
+  assert.match(pg.$("exploreBody").innerHTML, /Zero Cost/);
+  assert.doesNotMatch(pg.$("exploreBody").innerHTML, /Unknown Cost/);
+  assert.ok(pg.$("highlightsWrap").children.some(el => /Losing steam[\s\S]*Zero Cost[\s\S]*above a \$0 cost/.test(el.innerHTML)), "and the pick names it");
 });

@@ -56,6 +56,13 @@
           <option value="down">fallers only</option>
         </select>
       </label>
+      <label class="row">Vs cost
+        <select id="costDir" title="Today's price on the price source picked here against your average cost, before Mana Pool fees. Stock with no cost entered is left out of either choice.">
+          <option value="all">with or without a cost</option>
+          <option value="profit">profitable only</option>
+          <option value="loss">unprofitable only</option>
+        </select>
+      </label>
       <label class="row">View
         <select id="group" title="Exact printing: one row per specific printing/finish, as today. Any printing: one row per card, combining every printing of it that moved - lets you tell whether a move is isolated to one printing or broad across the whole card.">
           <option value="printing" selected>Exact printing</option>
@@ -108,13 +115,14 @@
       <input id="search" placeholder="Filter by card, set or location…" style="min-width:220px">
     </div>
     <div class="table-wrap">
-      <table data-sort id="moveTable">
+      <table data-sort id="moveTable" class="head-wrap">
         <thead><tr>
           <th></th><th>Card</th><th id="thPrinting">Printing</th><th id="thFinish">Finish</th><th class="num">Qty</th>
           <th class="num hide-sm">Then</th><th class="num hide-sm">Now</th>
           <th class="num hide-sm" title="30-day median: the middle price of the last 30 days that had a price. A dash means too few recent prices.">MA30</th><th class="num hide-sm" title="60-day median: the middle price of the last 60 days that had a price. A dash means too few recent prices.">MA60</th><th class="num hide-sm" title="How far the 30-day median sits above (+) or below (−) the 60-day one, as a percent. Hover a cell for the dollar gap.">MA30−60 %</th>
           <th class="num">Δ each</th>
           <th class="num" id="thPct">Δ %</th><th class="num">Δ value</th>
+          <th class="num" id="thVsCost" title="Profit or loss against your average cost: today's price on the price source picked here, before Mana Pool fees. The figure is the percent of cost, with the dollars a copy under it; sorting goes by the percent. A dash means no cost is entered (a cost entered as $0 counts, and is profitable at any price).">Vs cost</th>
           <th class="num hide-sm" title="EDHRec rank - lower is more popular. This is the card's rank, the same for every printing of it, not something specific to the row's printing.">Rank</th>
           <th class="num" title="Change in EDHRec rank - negative (green) means more popular. This is the card's rank moving, not this specific printing's.">Rank Δ</th>
           <th class="num hide-sm" id="thSold" title="Copies sold on Manapool in the last 7 days - Manapool only, other stores' sales are not included. Counts every finish, condition and language of the printing. A leading ≥ means at least this many. SELLING FAST marks separate sales coming well above their usual pace.">Sold 7d</th>

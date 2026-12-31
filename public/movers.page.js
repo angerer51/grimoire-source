@@ -44,11 +44,13 @@
     4: r => r.qty,
     11: r => r.pct == null ? -Infinity : r.pct,
     12: r => r.valueDelta == null ? -Infinity : r.valueDelta,
-    13: r => r.rankNow == null ? Infinity : r.rankNow,
-    14: r => r.rankDelta == null ? Infinity : r.rankDelta,
-    15: r => r.sold7d == null ? -Infinity : r.sold7d,
-    16: r => r.listed || 0,
-    17: r => r.avgCost == null ? -Infinity : r.avgCost
+    // Vs cost (#399): no answer sinks below every loss. A $0 cost is +Infinity.
+    13: r => { const v = vsCost(r); return v ? v.pct : -Infinity; },
+    14: r => r.rankNow == null ? Infinity : r.rankNow,
+    15: r => r.rankDelta == null ? Infinity : r.rankDelta,
+    16: r => r.sold7d == null ? -Infinity : r.sold7d,
+    17: r => r.listed || 0,
+    18: r => r.avgCost == null ? -Infinity : r.avgCost
   };
   let groupSort = null; // {col, dir}
   // Mirrors ui.js's own sortTable() header-marking (arrow span + .sorted) so
@@ -456,6 +458,10 @@
     const flatSpots = parseFloat($("flatSpots").value);
     const held = $("onlyHeld").checked;
     const q = $("search").value.trim().toLowerCase();
+    const costDir = $("costDir").value;
+    // Held stock the Vs cost filter left out for having no cost entered (#399),
+    // counted after every other filter so it's what would otherwise show.
+    let noCost = 0;
     let rows = data.rows.filter(r => {
       if (held && !(r.qty > 0)) return false;
       if (!isNaN(min) && min > 0) {
@@ -492,11 +498,56 @@
         const hay = (r.name + " " + r.set + " " + r.setName + " " + r.collector).toLowerCase();
         if (!hay.includes(q)) return false;
       }
+      // Profitable / unprofitable (#399), per printing row, so an Any
+      // printing card is made of the printings that passed and its combined
+      // figure agrees. Break-even counts as unprofitable, as in the rule.
+      if (costDir === "profit" || costDir === "loss") {
+        const v = vsCost(r);
+        if (!v) { if (r.qty > 0 && !(r.costQty > 0)) noCost++; return false; }
+        if (costDir === "profit" ? !(v.profit > 0) : v.profit > 0) return false;
+      }
       return true;
     });
     const key = $("rank").value;
     rows.sort((a, b) => Math.abs(Number(b[key]) || 0) - Math.abs(Number(a[key]) || 0));
+    rows.noCost = noCost;
     return rows;
+  }
+
+  /* Profit against cost (#399): today's price on the price source picked
+     here against the average cost, before Mana Pool's fees. It is the
+     Profit vs cost rule's own maths (RuleEngine.profitInfo, #375), so one
+     card never gets two answers. Null is no answer: no cost entered
+     (costQty 0, which is never a $0 cost), or no price today. A cost
+     entered as $0 is real: any price above it is profitable, pct Infinity.
+     Cardmarket prices are euros and costs are dollars, so never compared.
+     An Any printing card row (groupByCard) combines its costed, priced
+     printings: their cost against their value at today's prices. */
+  function vsCost(r) {
+    if (!r || (data && data.vendor === "cm")) return null;
+    if (r.rows) {
+      return r.pcQty > 0 ? RuleEngine.profitInfo({ costQty: r.pcQty, costTotal: r.pcCost, price: r.pcValue / r.pcQty }, { profitPrice: "market" }) : null;
+    }
+    return RuleEngine.profitInfo({ costQty: r.costQty, avgCost: r.avgCost, price: r.now }, { profitPrice: "market" });
+  }
+  // Why a row has no Vs cost figure, for the dash's tooltip.
+  function vsCostWhyNot(r) {
+    if (data && data.vendor === "cm") return "Cardmarket prices are in euros and your costs are in dollars, so they aren't compared. Pick another price source.";
+    if (!(r.costQty > 0)) return r.qty > 0 ? "No cost entered, so neither profitable nor unprofitable." : "You don't hold this.";
+    return "No price today to compare with your cost.";
+  }
+  function vsCostTd(r) {
+    const v = vsCost(r);
+    if (!v) return '<td class="num" data-v="" title="' + G.esc(vsCostWhyNot(r)) + '"><span class="muted">—</span></td>';
+    const each = (v.profit > 0 ? "+" : "") + G.money(v.profit) + " ea.";
+    // Arrow and words carry the answer too, never the colour alone.
+    const main = v.profit > 0 ? "▲ " + (v.cost === 0 ? "$0 cost" : G.pct(v.pct))
+      : v.profit < 0 ? "▼ " + G.pct(v.pct) : "break-even";
+    const title = (v.profit > 0 ? "Profitable" : v.profit < 0 ? "Unprofitable" : "Break-even, so not profitable") +
+      ": today's price " + G.money(v.price) + " against " + (r.rows ? "an average cost of " : "your average cost of ") +
+      G.money(v.cost) + " a copy, before Mana Pool fees.";
+    return '<td class="num ' + (v.profit > 0 ? "pos" : v.profit < 0 ? "neg" : "") + '" data-v="' + v.pct + '" title="' + G.esc(title) + '">' +
+      main + (v.profit !== 0 ? '<div class="muted" style="font-size:.85em">' + each + "</div>" : "") + "</td>";
   }
 
   /* The tiles summarise EVERY held printing (#111). The server sends that
@@ -566,9 +617,12 @@
   // not sanity-capped like hlSanePct's window swings - a real cost basis
   // can legitimately be very far from today's price (bought for cents,
   // worth dollars now), that's not a data bug.
+  // Same answer as the Vs cost column (#399): a cost entered as $0 is above
+  // cost at any price (Infinity), and Cardmarket's euros are never set
+  // against dollar costs.
   function hlCostPct(r) {
-    if (!(r.costQty > 0) || r.avgCost == null || !(r.avgCost > 0) || r.now == null) return null;
-    return (r.now - r.avgCost) / r.avgCost * 100;
+    const v = vsCost(r);
+    return v ? v.pct : null;
   }
   function hlRecovering(r) {
     const cp = hlCostPct(r);
@@ -578,7 +632,7 @@
     const cp = hlCostPct(r);
     return r.qty > 0 && cp != null && cp > 0 && Picks.hasMaTrend(r) && r.maDiff < 0;
   }
-  function hlCostFnum(r) { return G.pct(hlCostPct(r)) + " vs. cost"; }
+  function hlCostFnum(r) { const cp = hlCostPct(r); return cp === Infinity ? "above a $0 cost" : G.pct(cp) + " vs. cost"; }
   // "(rank)" said explicitly, not left implied - a bare "▲ 1,653 spots" next
   // to a printing label reads as if that printing moved; EDHRec rank is
   // always card-level, never per-printing (2026-09-06 framing fix, #67).
@@ -910,6 +964,7 @@
           totalPrintings: r.totalPrintings || 1,
           rankNow: null, rankDelta: null,
           qty: 0, listed: 0, valueDelta: 0, costTotal: 0, costQty: 0,
+          pcQty: 0, pcCost: 0, pcValue: 0,
           rows: []
         };
         groups.set(key, g);
@@ -919,6 +974,9 @@
       g.listed += r.listed || 0;
       g.valueDelta += r.valueDelta || 0;
       if (r.costQty) { g.costTotal += (r.avgCost || 0) * r.costQty; g.costQty += r.costQty; }
+      // Vs cost (#399): the same combined cost, over the costed copies that
+      // have a price today, against what those copies are worth now.
+      if (r.costQty > 0 && r.now > 0) { g.pcQty += r.costQty; g.pcCost += (r.avgCost || 0) * r.costQty; g.pcValue += r.now * r.costQty; }
       // EDHRec rank is oracle-level - every printing of this card should
       // already carry the same rankNow/rankDelta, so just take the first
       // real value seen rather than trying to combine them.
@@ -953,6 +1011,7 @@
         oracleId: g.oracleId, name: g.name, imageUrl: UI.artForGroup(g.rows),
         qty: g.qty, listed: g.listed, valueDelta: g.valueDelta,
         avgCost: g.costQty ? g.costTotal / g.costQty : null, costQty: g.costQty,
+        pcQty: g.pcQty, pcCost: g.pcCost, pcValue: g.pcValue,
         rankNow: g.rankNow, rankDelta: g.rankDelta,
         totalPrintings: g.totalPrintings, movedCount: moved.length,
         pct: median, minPct: n ? pcts[0] : null, maxPct: n ? pcts[n - 1] : null,
@@ -993,6 +1052,7 @@
       '<td class="num delta">' + (r.delta == null ? "—" : (r.delta > 0 ? "+" : "") + fmt(r.delta)) + "</td>" +
       '<td class="num delta">' + G.pct(r.pct) + "</td>" +
       '<td class="num delta">' + (r.valueDelta == null ? "—" : (r.valueDelta > 0 ? "+" : "") + fmt(r.valueDelta)) + "</td>" +
+      vsCostTd(r) +
       '<td class="num hide-sm">' + (r.rankNow == null ? "—" : r.rankNow.toLocaleString()) + "</td>" +
       /* rank: lower number is better - polarity inverted vs. every $ column above. An
          arrow (not just the color) carries "more/less popular" so the sign of the raw
@@ -1054,6 +1114,7 @@
         (r.minPct != null && r.maxPct != null && (r.minPct !== r.pct || r.maxPct !== r.pct)
           ? '<div class="muted" style="font-size:.85em">' + G.pct(r.minPct) + " to " + G.pct(r.maxPct) + "</div>" : "") + "</td>" +
       '<td class="num delta">' + (r.valueDelta == null ? "—" : (r.valueDelta > 0 ? "+" : "") + fmt(r.valueDelta)) + "</td>" +
+      vsCostTd(r) +
       '<td class="num hide-sm">' + (r.rankNow == null ? "—" : r.rankNow.toLocaleString()) + "</td>" +
       '<td class="num ' + (r.rankDelta > 0 ? "neg" : r.rankDelta < 0 ? "pos" : "") +
         '" data-v="' + (r.rankDelta == null ? "" : r.rankDelta) + '">' +
@@ -1114,21 +1175,26 @@
     }
     $("moveHdr").textContent = data && data.fromDate
       ? "— " + rows.length + " " + (grouping ? "card" : "printing") + (rows.length === 1 ? "" : "s") + " moved between " +
-        data.fromDate + " and " + data.toDate
+        data.fromDate + " and " + data.toDate +
+        // #399: say how much held stock the Vs cost filter couldn't judge.
+        (printRows.noCost ? " · " + printRows.noCost + " held printing" + (printRows.noCost === 1 ? "" : "s") + " with no cost entered left out" : "")
       : "";
     const body = $("moveBody");
     if (!rows.length) {
       const vendorLabel = $("vendor").selectedOptions[0].textContent;
       body.innerHTML = data && !data.fromDate
-        ? UI.emptyRow(19, { icon: "history", title: "There is only one snapshot so far, so nothing can be compared yet.",
+        ? UI.emptyRow(20, { icon: "history", title: "There is only one snapshot so far, so nothing can be compared yet.",
             hint: "Come back tomorrow." })
         : data && data.vendorCoverage === 0
-        ? UI.emptyRow(19, { icon: "error", title: G.esc(vendorLabel) + " isn't publishing any price data right now.",
+        ? UI.emptyRow(20, { icon: "error", title: G.esc(vendorLabel) + " isn't publishing any price data right now.",
             hint: "Not a Grimoire bug (confirmed against the live feed) - try a different market." })
         : $("signal").value === "backedRise" && data.sales && data.sales.comparable === false
-        ? UI.emptyRow(19, { icon: "history", title: "Too early to tell which rises are backed by faster selling.",
+        ? UI.emptyRow(20, { icon: "history", title: "Too early to tell which rises are backed by faster selling.",
             hint: "SELLING FAST needs about two weeks of sales history to compare paces." })
-        : UI.emptyRow(19, { icon: "search", title: "Nothing moved by more than a cent in this window, at these filters." });
+        : $("costDir").value !== "all" && data && data.vendor === "cm"
+        ? UI.emptyRow(20, { icon: "search", title: "Cardmarket prices are in euros and your costs are in dollars, so nothing can be compared with cost.",
+            hint: "Pick another price source, or set Vs cost back to with or without a cost." })
+        : UI.emptyRow(20,{ icon: "search", title: "Nothing moved by more than a cent in this window, at these filters." });
       return;
     }
     body.innerHTML = "";
@@ -1312,10 +1378,13 @@
     if (!rows.length) { UI.toast("Nothing to export.", "err"); return; }
     const head = ["Card", "Set", "Collector #", "Language", "Finish", "Condition", "Vendor", "Qty", "Then", "Now",
       "MA30", "MA60", "MA30-60", "MA30-60 Pct", "Delta Each", "Delta Pct", "Delta Value",
-      "EDHRec Rank Now", "EDHRec Rank Delta", "Manapool Sold 7d", "Sold 7d Is A Minimum", "Listed", "Avg Cost", "From Date", "To Date"];
+      "EDHRec Rank Now", "EDHRec Rank Delta", "Manapool Sold 7d", "Sold 7d Is A Minimum", "Listed", "Avg Cost",
+      "Vs Cost", "Vs Cost Each", "Vs Cost Pct", "From Date", "To Date"];
     const lines = [head.map(G.csvCell).join(",")];
     const vendorLabel = $("vendor").selectedOptions[0].textContent;
     for (const r of rows) {
+      // Vs cost (#399): blank when there's no answer; a $0 cost has no percent.
+      const v = vsCost(r);
       lines.push([r.name, r.set.toUpperCase(), r.collector, r.lang, G.FINISH_NAMES[r.finish] || "Non-foil", r.condition || "", vendorLabel, r.qty,
         r.then == null ? "" : r.then.toFixed(2), r.now == null ? "" : r.now.toFixed(2),
         r.ma30 == null ? "" : r.ma30.toFixed(2), r.ma60 == null ? "" : r.ma60.toFixed(2),
@@ -1325,6 +1394,8 @@
         r.rankNow == null ? "" : r.rankNow, r.rankDelta == null ? "" : r.rankDelta,
         r.sold7d == null ? "" : r.sold7d, r.sold7d != null && r.sold7dAtLeast ? "Yes" : "",
         r.listed || "", r.avgCost == null ? "" : r.avgCost.toFixed(2),
+        !v ? "" : v.profit > 0 ? "Profitable" : v.profit < 0 ? "Unprofitable" : "Break-even",
+        v ? v.profit.toFixed(2) : "", v && isFinite(v.pct) ? v.pct.toFixed(2) : "",
         data.fromDate || "", data.toDate || ""].map(G.csvCell).join(","));
     }
     G.downloadBlob(new Blob([lines.join("\r\n")], { type: "text/csv" }), "grimoire-movers.csv");
@@ -1392,7 +1463,7 @@
     // in the fetched data at all when this is checked, so toggling it needs
     // a real re-fetch, not just a re-render of what's already in hand.
     $("onlyHeld").addEventListener("change", reload);
-    ["dir", "rank", "minPrice", "rankDir", "signal", "flatPct", "flatSpots", "group"].forEach(id => {
+    ["dir", "costDir", "rank", "minPrice", "rankDir", "signal", "flatPct", "flatSpots", "group"].forEach(id => {
       $(id).addEventListener("change", () => { renderTiles(); renderTable(); });
     });
     $("search").addEventListener("input", G.debounce(renderTable, 180));
