@@ -63,19 +63,27 @@
       : String(it.name || "").toLowerCase().includes(cardFilter.name.toLowerCase());
   }
   function cardSale(p) {
-    let copies = 0, all = 0, revenue = 0, cogs = 0, hasLineCogs = true;
+    let copies = 0, all = 0, revenue = 0, cogs = null, unknown = 0, hasLineCogs = true;
     for (const it of p.lines || []) {
       const n = copiesOf(it);
       all += n;
       if (!lineMatches(it)) continue;
       copies += n;
       if (it.unitPrice != null) revenue += it.unitPrice * n;
-      if (it.pickedResult && typeof it.pickedResult.cogs === "number") cogs += it.pickedResult.cogs;
-      else hasLineCogs = false;
+      // null: copies with no cost on record (#604), none rather than $0.
+      const res = it.pickedResult;
+      if (res && res.cogs !== undefined) {
+        if (res.cogs != null) cogs = (cogs || 0) + Number(res.cogs);
+        unknown += Number(res.cogsUnknown) || (res.cogs == null ? n : 0);
+      } else hasLineCogs = false;
     }
     if (!copies) return null;
     const estimated = !hasLineCogs;
-    if (estimated) cogs = all > 0 ? (Number(p.cogs) || 0) * copies / all : 0;
+    if (estimated) {
+      cogs = p.cogs == null ? null : all > 0 ? (Number(p.cogs) || 0) * copies / all : 0;
+      unknown = p.cogs == null ? copies : Math.min(copies, Number(p.cogsUnknown) || 0);
+    }
+    if (cogs == null && !unknown) cogs = 0;
     // This card's share of the order's shipping (#457, owner: "net of both"), split
     // by copies, every copy in the envelope counting once: what the buyer paid for
     // it joins revenue, as in the P&L, and the packing and postage it cost is its
@@ -83,7 +91,7 @@
     const paid = p.shippingRevenue != null ? Number(p.shippingRevenue) : p.orderPayment && p.orderPayment.shipping;
     if (paid && all > 0) revenue += Number(paid) * copies / all;
     const shipping = p.shipCost && all > 0 ? G.round2(G.saleShipCost(p) * copies / all) : null;
-    return { revenue: G.round2(revenue), cogs: G.round2(cogs), copies, estimated, shipping };
+    return { revenue: G.round2(revenue), cogs: cogs == null ? null : G.round2(cogs), cogsUnknown: unknown, copies, estimated, shipping };
   }
   function accountingRows(fullIds) {
     const { from, to } = acctRange();
@@ -107,7 +115,7 @@
         if (s.estimated) cardEstimated = true;
         rows.push({
           date, type: "Sale", counter, ref: p.id, order, paid, customerId, src: p, key: p.id,
-          revenue: s.revenue, cogs: s.cogs, fees: null, earnings: null,
+          revenue: s.revenue, cogs: s.cogs, cogsUnknown: s.cogsUnknown, fees: null, earnings: null,
           shipping: s.shipping, shipRule: s.shipping != null ? "This card's share, by copies" : "", spend: null, refund: null
         });
         continue;
@@ -115,7 +123,8 @@
       if (!counter && !p.revenue && !p.cogs) continue; // nothing recognised on this one - a manual/deck pick, leave it out
       rows.push({
         date, type: "Sale", counter, ref: p.id, order, paid, customerId, src: p, key: p.id,
-        revenue: Number(p.revenue) || 0, cogs: Number(p.cogs) || 0,
+        // No cost on record is none, not $0 (#604); profit counts it as $0.
+        revenue: Number(p.revenue) || 0, cogs: p.cogs == null ? null : Number(p.cogs) || 0, cogsUnknown: Number(p.cogsUnknown) || 0,
         // No Manapool cut on a counter sale: no fee, and Earnings is Manapool's own payout.
         fees: counter ? 0 : p.fees == null ? null : Number(p.fees), earnings: p.earnings == null ? null : Number(p.earnings),
         // Packing + postage frozen on the sale (#457); a counter sale doesn't ship.
@@ -210,6 +219,10 @@
     const rows = accountingRows();
     const revenue = rows.reduce((s, r) => s + (r.revenue || 0), 0);
     const cogs = rows.reduce((s, r) => s + (r.cogs || 0), 0);
+    // Copies sold with no cost on record (#604): COGS shows the known part, marked.
+    const sales = rows.filter(r => r.type === "Sale");
+    const cogsUnknown = sales.reduce((s, r) => s + (Number(r.cogsUnknown) || (r.cogs == null ? 1 : 0)), 0);
+    const cogsTile = G.cogsHtml(cogsUnknown && !sales.some(r => r.cogs != null) ? null : cogs, cogsUnknown);
     const spend = rows.reduce((s, r) => s + (r.spend || 0), 0);
     const refund = rows.reduce((s, r) => s + (r.refund || 0), 0);
     // Only summed over rows that actually carry a real payment breakdown
@@ -231,29 +244,31 @@
     const shipShare = cardFilter ? G.round2(rows.reduce((s, r) => s + (r.shipping || 0), 0)) : 0;
     const afterShip = G.round2(revenue - cogs - shipShare);
     $("acctTiles").innerHTML = cardFilter
-      ? tile(rows.length, "Sales") + tile(G.money(revenue), "Revenue", "val") + tile(G.money(cogs), "COGS") +
+      ? tile(rows.length, "Sales") + tile(G.money(revenue), "Revenue", "val") + tile(cogsTile, "COGS") +
         tile(G.money(revenue - cogs), "Gross profit", (revenue - cogs) >= 0 ? "val" : "neg") +
         tile(G.money(shipShare), "Shipping share") +
         tile(G.money(afterShip), "Profit after shipping", afterShip >= 0 ? "val" : "neg")
       : tile(G.money(revenue), "Revenue", "val") +
-      tile(G.money(cogs), "COGS") +
+      tile(cogsTile, "COGS") +
       tile(G.money(revenue - cogs), "Gross profit", (revenue - cogs) >= 0 ? "val" : "neg") +
       tile(earningsRows.length ? G.money(earnings) : "—", "Earnings (Manapool net)",
         earningsRows.length ? (earnings >= 0 ? "val" : "neg") : "") +
       tile(G.money(spend), "Receipt spend") +
       tile(G.money(refund), "Refunds", refund ? "neg" : "");
+    $("acctCostNote").hidden = !cogsUnknown;
     renderAcctChart(rows);
     renderPnl(rows);
     shownRows = rows;
     $("acctBody").innerHTML = rows.length ? rows.map(r => {
-      const gross = r.type === "Sale" ? r.revenue - r.cogs : null;
+      const gross = r.type === "Sale" ? r.revenue - (r.cogs || 0) : null;
       return '<tr class="click' + (panel.isOpen() && r.key === selectedKey ? " sel" : "") + '" tabindex="0" data-key="' + G.esc(r.key) + '"><td>' + G.esc(new Date(r.date).toLocaleDateString()) + "</td>" +
         '<td><span class="pill type">' + G.esc(typeLabel(r)) + "</span></td>" +
         "<td>" + G.esc(r.ref) + "</td>" +
         "<td>" + (r.customerId ? '<a href="/customers.html?id=' + encodeURIComponent(r.customerId) + '">' + G.esc(r.order) + "</a>"
           : G.esc(r.order)) + "</td>" +
         '<td class="num">' + (r.revenue == null ? '<span class="muted">—</span>' : G.money(r.revenue)) + "</td>" +
-        '<td class="num">' + (r.cogs == null ? '<span class="muted">—</span>' : G.money(r.cogs)) + "</td>" +
+        (r.type === "Sale" ? '<td class="num" data-v="' + (r.cogs == null ? -0.001 : r.cogs) + '">' + G.cogsHtml(r.cogs, r.cogsUnknown) + "</td>"
+          : '<td class="num"><span class="muted">—</span></td>') +
         '<td class="num ' + (gross == null ? "" : gross >= 0 ? "good" : "bad") + '">' +
           (gross == null ? '<span class="muted">—</span>' : G.money(gross)) + "</td>" +
         '<td class="num">' + (r.fees == null ? '<span class="muted">—</span>' : G.money(r.fees)) + "</td>" +
@@ -292,6 +307,8 @@
     try { if (tr) tr.focus(); } catch (e) {}
   }
   const cell = v => v == null ? '<span class="muted">—</span>' : G.money(v);
+  // What "—" and "*" mean in a sale's cost (#604); the page shows it once, under the tiles.
+  const COST_GAP_NOTE = "<b>—</b> in COGS: none of the copies sold had a cost on record. <b>*</b>: some didn&#39;t, so COGS is only the copies that had one. Profit counts a missing cost as $0.";
   // Set · # · condition · language, finish as the usual badge (nothing for non-foil).
   function printing(l, extra) {
     const bits = [l.qty + " × " + (l.unit == null ? "—" : G.money(l.unit)), l.set ? String(l.set).toUpperCase() : "", l.collector ? "#" + l.collector : "", l.condition, l.lang ? String(l.lang).toUpperCase() : "", extra].filter(Boolean);
@@ -328,7 +345,7 @@
     const body = d.lines.map(l => {
       const name = l.kind === "sealed" ? G.esc(l.name) : UI.cardLink({ name: l.name, set: l.set, collector: l.collector, finish: l.finish, lang: l.lang });
       let h = "<tr><td>" + name + printing(l, ret ? l.note : "") + "</td>";
-      if (sale) h += '<td class="num">' + cell(l.revenue) + '</td><td class="num">' + cell(l.cost) + '</td><td class="num ' + (l.profit == null ? "" : l.profit >= 0 ? "good" : "bad") + '">' + cell(l.profit) + "</td>";
+      if (sale) h += '<td class="num">' + cell(l.revenue) + '</td><td class="num">' + (d.costSplit ? G.cogsHtml(l.cost, l.costUnknown) : cell(l.cost)) + '</td><td class="num ' + (l.profit == null ? "" : l.profit >= 0 ? "good" : "bad") + '">' + cell(l.profit) + "</td>";
       else if (receipt) h += '<td class="num">' + cell(l.cost) + "</td>";
       else h += '<td class="num">' + cell(l.costBack) + "</td>";
       return h + "</tr>";
@@ -339,7 +356,7 @@
         : receipt ? '<td class="num">' + G.money(e.value) + "</td>"
         : '<td class="num">' + minus(e) + "</td>") + "</tr>").join("");
     const total = sale
-      ? '<td class="num">' + G.money(d.totals.revenue) + '</td><td class="num">' + G.money(d.totals.cost) + '</td><td class="num">' + G.money(G.round2(d.totals.revenue - d.totals.cost)) + "</td>"
+      ? '<td class="num">' + G.money(d.totals.revenue) + '</td><td class="num">' + G.cogsHtml(d.totals.cost, d.totals.costUnknown) + '</td><td class="num">' + G.money(G.round2(d.totals.revenue - (d.totals.cost || 0))) + "</td>"
       : receipt ? '<td class="num">' + G.money(d.totals.cost) + "</td>"
       : mpRefund ? '<td class="num">− ' + G.money(r.refund) + "</td>"
       : '<td class="num">' + G.money(d.totals.costBack) + "</td>";
@@ -351,6 +368,7 @@
         head.map((h, i) => "<th" + (i >= 1 ? ' class="num"' : "") + ">" + h + "</th>").join("") + "</tr></thead>" +
         "<tbody>" + body + extras + "</tbody>" +
         '<tfoot><tr><td colspan="' + (span - tail) + '">' + (ret ? "Cost put back" : "Total") + "</td>" + total + "</tr></tfoot></table></div>" +
+      (sale && (d.totals.cost == null || d.totals.costUnknown) ? '<div class="hint">' + COST_GAP_NOTE + "</div>" : "") +
       (sale && !d.costSplit ? '<div class="hint">This sale was picked before Grimoire recorded each card&#39;s cost, so its cost is shown for the whole ' + (cardFilter ? "share" : "order") + " rather than per card.</div>" : "");
     if (hadFocus && !box.contains(document.activeElement)) { try { $("acctDetailTitle").focus(); } catch (e) {} }
   }
@@ -361,16 +379,16 @@
     // spreadsheet built on the original columns keeps working. Date stays the
     // raw UTC timestamp; Local Date is the day the P&L files it under.
     const head = ["Date", "Type", "Reference", "Order", "Revenue", "COGS", "Gross Profit", "Fees", "Earnings", "Spend", "Refund",
-      "Local Date", "Returned Stock Cost", "Paid By", "Shipping Cost"];
+      "Local Date", "Returned Stock Cost", "Paid By", "Shipping Cost", "Copies Without Cost"];
     const lines = [head.map(G.csvCell).join(",")];
     for (const r of rows) {
-      const gross = r.type === "Sale" ? G.round2(r.revenue - r.cogs) : "";
+      const gross = r.type === "Sale" ? G.round2(r.revenue - (r.cogs || 0)) : "";
       lines.push([r.date, typeLabel(r), r.ref, r.order,
         r.revenue == null ? "" : r.revenue, r.cogs == null ? "" : r.cogs, gross,
         r.fees == null ? "" : r.fees, r.earnings == null ? "" : r.earnings,
         r.spend == null ? "" : r.spend, r.refund == null ? "" : r.refund,
         G.localDay(Date.parse(r.date)), r.type === "Return" ? r.costBack : "", r.paid || "",
-        r.shipping == null ? "" : r.shipping].map(G.csvCell).join(","));
+        r.shipping == null ? "" : r.shipping, r.type === "Sale" ? Number(r.cogsUnknown) || 0 : ""].map(G.csvCell).join(","));
     }
     G.downloadBlob(new Blob([lines.join("\r\n")], { type: "text/csv" }), "grimoire-accounting.csv");
     UI.toast("Exported " + rows.length + " row" + (rows.length === 1 ? "" : "s") + ".", "ok");
@@ -403,7 +421,7 @@
     '<td class="num' + (signed ? (v >= 0 ? " good" : " bad") : "") + '">' + G.money(v) + "</td>";
   function pnlCells(m) {
     return '<td class="num hide-sm">' + m.sales + "</td>" +
-      moneyCell(m.revenue) + moneyCell(m.cogs) + moneyCell(m.gross, true) +
+      moneyCell(m.revenue) + '<td class="num" data-v="' + (m.cogs == null ? -0.001 : m.cogs) + '">' + G.cogsHtml(m.cogs, m.cogsUnknown) + "</td>" + moneyCell(m.gross, true) +
       '<td class="num hide-sm">' + G.money(m.fees) + "</td>" +
       '<td class="num hide-sm">' + G.money(m.shipping) + "</td>" +
       '<td class="num hide-sm">' + G.money(m.refunds) + "</td>" +
@@ -432,9 +450,9 @@
     const { months, totals } = currentPnl();
     if (!months.length) { UI.toast("Pick a date range to export the statement.", "err"); return; }
     const head = ["Month", "Period Start", "Period End", "Sales", "Sales Missing Fees",
-      "Revenue", "COGS", "Gross Profit", "Fees", "Refunds", "Returned Stock Cost Back", "Net Profit", "Shipping Cost"];
+      "Revenue", "COGS", "Gross Profit", "Fees", "Refunds", "Returned Stock Cost Back", "Net Profit", "Shipping Cost", "Copies Without Cost"];
     const line = (label, m, start, end) => [label, start, end, m.sales, m.salesMissingFees,
-      m.revenue, m.cogs, m.gross, m.fees, m.refunds, m.costBack, m.net, m.shipping].map(G.csvCell).join(",");
+      m.revenue, m.cogs, m.gross, m.fees, m.refunds, m.costBack, m.net, m.shipping, m.cogsUnknown].map(G.csvCell).join(",");
     const lines = [head.map(G.csvCell).join(",")];
     for (const m of months) lines.push(line(m.key, m, localDay(m.start), localDay(m.end)));
     lines.push(line("Total", totals, localDay(months[0].start), localDay(months[months.length - 1].end)));

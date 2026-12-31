@@ -193,9 +193,9 @@ test("Accounting shows a handed-over walk-in as a Counter sale with revenue, cos
   pg.G.downloadBlob = () => {};
   await pg.$("acctCsv").fire("click");
   const [head, row] = csv.split("\r\n");
-  assert.match(head, /,Paid By,Shipping Cost$/);   // Shipping Cost appended after it (#457)
+  assert.match(head, /,Paid By,Shipping Cost,Copies Without Cost$/);   // Shipping Cost appended after it (#457), then #604's count
   assert.match(row, /^[^,]+,Counter sale,/);
-  assert.match(row, /,Card,$/, "paid by card; a counter sale has no shipping cost");
+  assert.match(row, /,Card,,0$/, "paid by card; a counter sale has no shipping cost; every copy had a cost");
 });
 
 test("a walk-in picked but not yet handed over isn't revenue yet", async () => {

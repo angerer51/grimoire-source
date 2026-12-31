@@ -586,7 +586,8 @@
       <div class="callout" id="accounting-numbers">
         <span class="cico"><svg class=ic aria-hidden=true><use href=/icons/sprite.svg#lightbulb></use></svg></span>
         <div class="cbody"><h3>Where the numbers come from</h3>
-          Revenue comes from pick lists made from real Manapool orders, which record each sale price at shipping (<a href="#orders">§9</a>), and from walk-in orders, counted as a <b>Counter sale</b> once handed over and paid (<a href="#walk-in">Walk-in orders</a>). A counter sale has no fees. A hand-made pick or deck pull has no sale price, so only its cost counts. Revenue includes shipping the buyer paid, once the full order is fetched. <b>Fees</b> and <b>Earnings</b> stay blank for an order whose payment details were never fetched. Grimoire doesn't track sales tax.</div>
+          Revenue comes from pick lists made from real Manapool orders, which record each sale price at shipping (<a href="#orders">§9</a>), and from walk-in orders, counted as a <b>Counter sale</b> once handed over and paid (<a href="#walk-in">Walk-in orders</a>). A counter sale has no fees. A hand-made pick or deck pull has no sale price, so only its cost counts. Revenue includes shipping the buyer paid, once the full order is fetched. <b>Fees</b> and <b>Earnings</b> stay blank for an order whose payment details were never fetched. Grimoire doesn't track sales tax.
+          <br><b>COGS</b> counts only copies that had a cost when they sold. A sale where none did shows <b>—</b>, never $0; one where some didn't shows the known part with a <b>*</b>. Profit counts a missing cost as $0, so add a cost before selling to see a card's real profit. A cost typed as $0 is a real $0. The CSV exports leave a missing COGS blank and count the copies under <b>Copies Without Cost</b>.</div>
       </div>
       <h3 id="accounting-csv">Reading the CSV export</h3>
       <p><b>Date</b> is UTC. <b>Local Date</b> is the same moment in your time zone, and is the day the P&amp;L files the sale under. Use it to compare the two.</p>
@@ -996,6 +997,12 @@
   <div id="paneChangelog" hidden>
     <p class="page-intro">What changed in each release, newest first. Match the version to the one in <b>Settings</b>.</p>
 
+    <div class="changelog-entry">
+      <div class="ce-head"><span class="ce-ver">2026.12.30-04</span><span class="ce-date">Dec 30, 2026</span></div>
+      <ul>
+        <li>Fixed: <b>Accounting</b> no longer counts a card sold with no cost on record as costing $0. Its COGS now shows <b>—</b>, or the known part with a <b>\</b>*, on the rows, tiles, P&amp;L statement and CSV exports (blank in a CSV). Profit and totals are the same as before. Past sales are corrected too, where the activity log shows the copies had no cost.</li>
+      </ul>
+    </div>
     <div class="changelog-entry">
       <div class="ce-head"><span class="ce-ver">2026.12.30-03</span><span class="ce-date">Dec 30, 2026</span></div>
       <ul>

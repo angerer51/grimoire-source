@@ -112,5 +112,7 @@ test("with no cost anywhere the cost stays none", () => {
   const p = shortTicket(G);
   G.chaseShortLine(p.id, G.pickKey(p.lines[0]), { foundAt: "a" });
   ship(G, p);
-  assert.equal(p.cogs, 0);
+  assert.equal(p.cogs, null, "none, not $0 (#604)");
+  assert.equal(p.cogsUnknown, 1);
+  assert.equal(p.lines[0].pickedResult.cogs, null);
 });

@@ -268,7 +268,7 @@ const WHOLE_FIELDS = ["settings", "history"];
    it with that mark, while the disk copy is already shipped, is a repeat ship,
    undone the same way. A Finish and a Ship in one save share one mark. */
 const TAKE_COUNTS = new Set(["quantity", "listedQty", "costQty", "costTotal"]);
-const COMPLETION_FIELDS = ["status", "pickedAt", "shippedAt", "revenue", "cogs", "shippingRevenue", "fees", "earnings", "shipCost", "lines", "completion"];
+const COMPLETION_FIELDS = ["status", "pickedAt", "shippedAt", "revenue", "cogs", "cogsUnknown", "shippingRevenue", "fees", "earnings", "shipCost", "lines", "completion"];
 const isDone = p => !!p && (p.status === "picked" || p.status === "shipped");
 const validCompletion = c => !!c && typeof c === "object" && Array.isArray(c.takes);
 const round2 = n => Math.round(n * 100) / 100;

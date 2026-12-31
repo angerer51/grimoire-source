@@ -687,6 +687,8 @@ section.tight{padding:12px 14px}
 .picked-note{display:inline-flex;align-items:center;gap:8px;font-size:13px;min-width:0;max-width:100%}
 .picked-note img{border-radius:3px;object-fit:cover}
 .hint{font-size:12px;color:var(--muted);margin-top:9px;line-height:1.6}
+/* A sale's COGS with part of its cost missing (#604, core.js cogsHtml): the known part, then this mark. */
+.cost-gap{color:var(--warn);margin-left:1px;cursor:help}
 .hint code,.rule-help code,.loc-card .rules code{
   font-family:var(--mono);font-size:11px;background:var(--well);
   border:1px solid var(--line-soft);border-radius:var(--radius-xs);padding:1px 5px;color:#b9cde3;

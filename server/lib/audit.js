@@ -156,6 +156,15 @@ async function query(userId, opts) {
   return { entries, total: counting ? total : null };
 }
 
+/* Every entry in the log, one day file at a time (newest day first), for a
+   one-time run over the whole log (#604, saleCostBackfill.js): fn(entry).
+   Only one day is held at a time. */
+async function eachEntry(userId, fn) {
+  for (const date of await availableDates(userId)) {
+    for (const e of await store.readJson(dayFile(userId, date), [])) if (e) fn(e);
+  }
+}
+
 async function clear(userId) {
   return store.withLock("audit:" + userId, async () => {
     try {
@@ -173,4 +182,4 @@ function init(config) {
   cfg.audit = cfg.audit || {};
 }
 
-module.exports = { init, append, query, clear, pruneOld, availableDates };
+module.exports = { init, append, query, eachEntry, clear, pruneOld, availableDates };

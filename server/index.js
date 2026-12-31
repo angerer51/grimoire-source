@@ -50,6 +50,7 @@ const orderLabels = require("./lib/orderLabels");
 const orderFees = require("./lib/orderFees");
 const shipCostBackfill = require("./lib/shipCostBackfill");
 const pickHomeCarryOver = require("./lib/pickHomeCarryOver");
+const saleCostBackfill = require("./lib/saleCostBackfill");
 const orderShip = require("./lib/orderShip");
 const notifications = require("./lib/notifications");
 const notifyEvents = require("./lib/notifyEvents");
@@ -77,7 +78,7 @@ const PUBLIC = path.join(ROOT, "public");
 // schedule, so semver's "breaking change = major bump" promise doesn't
 // really apply. Bump this by hand on every deploy; the nav badge (ui.js)
 // and package.json both read/mirror this rather than hardcoding their own.
-const VERSION = "2026.12.30-03";
+const VERSION = "2026.12.30-04";
 
 /* ============================== Config ============================== */
 const DEFAULTS = {
@@ -5071,6 +5072,17 @@ async function main() {
       .then(r => { if (r && (r.filled || r.skipped)) log("Shipping costs on older sales: filled " + r.filled + " in " + r.owners + " collection(s)" + (r.skipped ? "; " + r.skipped + " collection(s) couldn't be updated" + (r.tries >= shipCostBackfill.MAX_TRIES ? ", gave up after " + r.tries + " tries" : ", runs again next boot") : "")); })
       .catch(e => log("Shipping costs on older sales failed (will retry next boot): " + e.message));
   }, 3 * 60 * 1000).unref();
+
+  // One-time (done-marker in migrations.json, #604): past sales whose copies
+  // left with no cost on record read "none" instead of $0, where the activity
+  // log proves it. No totals move (profit counts a missing cost as $0). Reads
+  // each affected account's whole log once. Each collection is written under
+  // its lock with a new rev (open tabs merge). See server/lib/saleCostBackfill.js.
+  setTimeout(() => {
+    saleCostBackfill.backfillSaleCostsOnce({ log })
+      .then(r => { if (r && (r.tickets || r.skipped)) log("Sales with no cost on record: marked " + r.copies + " copy(ies) on " + r.tickets + " sale(s) in " + r.owners + " collection(s)" + (r.skipped ? "; " + r.skipped + " collection(s) couldn't be updated" + (r.tries >= saleCostBackfill.MAX_TRIES ? ", gave up after " + r.tries + " tries" : ", runs again next boot") : "")); })
+      .catch(e => log("Sales with no cost on record failed (will retry next boot): " + e.message));
+  }, 4 * 60 * 1000).unref();
 
   // One-time EMAIL (done-marker in migrations.json, #456): tells each
   // account with its own Manapool connection that Mark shipped now tells

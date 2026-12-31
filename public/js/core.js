@@ -2499,6 +2499,48 @@ window.G = (function () {
     rec.costTotal = round2((Number(rec.costTotal) || 0) + qty * unitCost);
     rec.avgCost = rec.costQty > 0 ? round2(rec.costTotal / rec.costQty) : null;
   }
+  /* What `take` copies leaving this stack in a sale cost (#604, owner: "with cost,
+     null is different than 0"). A copy with no cost on record has none, not $0.
+     -> { cost, unknown }: cost is the known part (null when none of them had a
+     cost), unknown how many had none. A $0 typed on purpose (costQty > 0 at
+     avgCost 0) is a real $0. Profit still counts a missing cost as $0. */
+  function saleCostOf(rec, take) {
+    const cq = Number(rec.costQty) || 0;
+    if (!(take > 0)) return { cost: 0, unknown: 0 };
+    if (cq <= 0) return { cost: null, unknown: take };
+    return { cost: round2((Number(rec.avgCost) || 0) * Math.min(take, cq)), unknown: Math.max(0, take - cq) };
+  }
+  // A running sale cost: { cost (null until a copy with a cost is added), unknown }.
+  const costTally = () => ({ cost: null, unknown: 0 });
+  function addSaleCost(t, c) {
+    if (c.cost != null) t.cost = round2((t.cost || 0) + c.cost);
+    t.unknown += Number(c.unknown) || 0;
+    return t;
+  }
+  /* A stored sale cost (a line's pickedResult, or a ticket) as a tally, `copies`
+     being how many copies it covers: 0 over no copies is no cost yet, not $0. */
+  function storedCostTally(o, copies) {
+    const unknown = Number(o && o.cogsUnknown) || 0;
+    const known = o && o.cogs != null && copies - unknown > 0;
+    return { cost: known ? Number(o.cogs) || 0 : null, unknown };
+  }
+  /* Writes a tally onto a line's pickedResult or a ticket: `cogs` is the known
+     part, or null ("—") when every copy that left had no cost (0 when none left);
+     `cogsUnknown` how many copies had none, only while there are some. */
+  function setSaleCost(o, t) {
+    o.cogs = t.cost == null && !t.unknown ? 0 : t.cost;
+    if (t.unknown > 0) o.cogsUnknown = t.unknown; else delete o.cogsUnknown;
+  }
+  /* A sale's COGS for a table cell or tile (#604): "—" when no copy sold had a
+     cost, the known part with a "*" when some had none (the page says what the
+     mark means), else the amount. */
+  function cogsHtml(cogs, unknown) {
+    if (cogs == null) return '<span class="muted" title="No cost on record for the copies sold">—</span>';
+    const n = Number(unknown) || 0;
+    if (!(n > 0)) return money(cogs);
+    const why = n + " " + copyWord(n) + " sold with no cost on record, not counted here";
+    return money(cogs) + '<span class="cost-gap" title="' + why + '" aria-label="' + why + '">*</span>';
+  }
   function removeCost(rec, qty) {
     const cq = Number(rec.costQty) || 0;
     if (cq <= 0 || !(qty > 0)) return;
@@ -7030,10 +7072,15 @@ window.G = (function () {
         const unit = it.unitPrice != null ? Number(it.unitPrice) : null;
         let revenue = null;
         if (unit != null) revenue = pulls && pulls.length ? round2(pulls.reduce((s, x) => s + round2(unit * (Number(x.qty) || 0)), 0)) : round2(unit * qty);
-        const cost = it.pickedResult && typeof it.pickedResult.cogs === "number" ? round2(it.pickedResult.cogs) : null;
-        if (cost == null) costSplit = false;
-        lines.push(Object.assign(ident(it), { qty, unit, revenue, cost,
-          profit: revenue != null && cost != null ? round2(revenue - cost) : null }));
+        // Each line's own cost since #410; null is copies with no cost on record (#604),
+        // which profit counts at $0. A line with none stored predates #410.
+        const res = it.pickedResult, split = !!res && res.cogs !== undefined;
+        const cost = split && res.cogs != null ? round2(res.cogs) : null;
+        const costUnknown = !split ? 0 : Number(res.cogsUnknown) || (cost == null ? qty : 0);
+        if (!split) costSplit = false;
+        lines.push(Object.assign(ident(it), { qty, unit, revenue, cost, costUnknown,
+          profit: revenue != null && split ? round2(revenue - (cost || 0)) : null,
+          note: costUnknown ? (cost == null ? "No cost on record" : costUnknown + " " + copyWord(costUnknown) + " with no cost on record") : "" }));
       }
       const lineRev = round2(lines.reduce((s, l) => s + (l.revenue || 0), 0));
       const revDiff = round2((Number(row.revenue) || 0) - lineRev);
@@ -7046,7 +7093,7 @@ window.G = (function () {
       const lineCost = round2(lines.reduce((s, l) => s + (l.cost || 0), 0));
       const costDiff = round2((Number(row.cogs) || 0) - lineCost);
       if (!costSplit) {
-        extras.push({ kind: "Cost not split", label: "Cost of the cards, for the whole " + (filter ? "share" : "order") + " (this sale was picked before Grimoire recorded each card's cost)", field: "cost", value: costDiff });
+        extras.push({ kind: "Cost not split", label: "Cost of the cards, for the whole " + (filter ? "share" : "order") + " (this sale was picked before Grimoire recorded each card's cost)", field: "cost", value: row.cogs == null ? null : costDiff });
       } else if (Math.abs(costDiff) >= 0.005) {
         extras.push({ kind: "Cost not itemised", label: "Cost not itemised by card", field: "cost", value: costDiff });
       }
@@ -7082,7 +7129,9 @@ window.G = (function () {
     const sum = (arr, f) => round2(arr.reduce((s, x) => s + (Number(f(x)) || 0), 0));
     return { lines, extras, costSplit, totals: {
       revenue: round2(sum(lines, l => l.revenue) + sum(extras.filter(e => e.field === "revenue"), e => e.value)),
-      cost: round2(sum(lines, l => l.cost) + sum(extras.filter(e => e.field === "cost"), e => e.value)),
+      // A sale none of whose copies had a cost has none (#604), as on its row.
+      cost: row.type === "Sale" && row.cogs == null ? null : round2(sum(lines, l => l.cost) + sum(extras.filter(e => e.field === "cost"), e => e.value)),
+      costUnknown: row.type === "Sale" ? Number(row.cogsUnknown) || 0 : 0,
       costBack: round2(sum(lines, l => l.costBack) + sum(extras.filter(e => e.kind === "Rounding"), e => e.value))
     } };
   }
@@ -7114,12 +7163,15 @@ window.G = (function () {
   function pnlByMonth(rows, fromMs, toMs) {
     rows = rows || [];
     const blank = () => ({ sales: 0, salesMissingFees: 0, returns: 0,
-      revenue: 0, cogs: 0, fees: 0, shipping: 0, refunds: 0, costBack: 0 });
+      revenue: 0, cogs: 0, cogsUnknown: 0, fees: 0, shipping: 0, refunds: 0, costBack: 0 });
+    const known = new WeakSet();   // months with at least one sale whose cost is (partly) known
     const add = (b, r) => {
       if (r.type === "Sale") {
         b.sales++;
         b.revenue += Number(r.revenue) || 0;
-        b.cogs += Number(r.cogs) || 0;
+        // No cost on record counts $0 in profit, but stays "none" in COGS (#604).
+        if (r.cogs != null) { b.cogs += Number(r.cogs) || 0; known.add(b); }
+        b.cogsUnknown += Number(r.cogsUnknown) || (r.cogs == null ? 1 : 0);
         if (r.fees == null) b.salesMissingFees++;
         else b.fees += Number(r.fees) || 0;
         b.shipping += Number(r.shipping) || 0;   // packing + postage (#457)
@@ -7133,7 +7185,9 @@ window.G = (function () {
     };
     const finish = b => {
       const out = Object.assign({}, b);
-      out.revenue = round2(b.revenue); out.cogs = round2(b.cogs);
+      out.revenue = round2(b.revenue);
+      // null ("—"): the month's sales had no cost on record at all.
+      out.cogs = b.cogsUnknown > 0 && !known.has(b) ? null : round2(b.cogs);
       out.fees = round2(b.fees); out.shipping = round2(b.shipping); out.refunds = round2(b.refunds); out.costBack = round2(b.costBack);
       out.gross = round2(b.revenue - b.cogs);
       out.net = round2(b.revenue - b.cogs - b.fees - b.shipping - b.refunds + b.costBack);
@@ -7247,7 +7301,7 @@ window.G = (function () {
     for (const p of pickLists()) {
       const date = saleDate(p), counter = isCounterSale(p);
       if (!date || (!counter && !p.revenue && !p.cogs)) continue;
-      rows.push({ date, type: "Sale", revenue: Number(p.revenue) || 0, cogs: Number(p.cogs) || 0,
+      rows.push({ date, type: "Sale", revenue: Number(p.revenue) || 0, cogs: p.cogs == null ? null : Number(p.cogs) || 0, cogsUnknown: Number(p.cogsUnknown) || 0,
         fees: counter ? 0 : p.fees == null ? null : Number(p.fees), shipping: saleShipCost(p) });
     }
     for (const p of pickLists()) {
@@ -8454,7 +8508,8 @@ window.G = (function () {
     // An order that ships keeps its copies on stock, in PICK, until Ship (#397).
     // A counter sale is handed over on the spot: it comes off here, as it always did.
     if (!isCounterSale(p)) return pickIntoHome(p, takesFor);
-    let shipped = 0, shortLines = 0, revenue = 0, cogs = 0;
+    let shipped = 0, shortLines = 0, revenue = 0;
+    const cogsT = costTally();
     const took = completionTakes();
     const auditFrom = pendingAudit.length; // the lines logged below go with the mark (#216)
     // A Manapool order's copies came off Manapool's listing when it sold, so
@@ -8483,6 +8538,7 @@ window.G = (function () {
       // clearing the ship/build event log and travels with the pick list.
       it.pickedResult = { pulls: a.pulls.map(pu => ({ locationId: pu.locationId, qty: pu.take })),
         shortfall: a.shortfall, value: 0, cogs: 0 };
+      const lineT = costTally();
       for (const pull of a.pulls) {
         const r = (isSealed ? state.sealed : state.cards).find(x => x.id === pull.recordId);
         if (!r) continue;
@@ -8492,11 +8548,11 @@ window.G = (function () {
         // price across) - a manual pick or a deck pull has none, and stays
         // out of revenue entirely rather than guessing at what it sold for.
         const lineRevenue = it.unitPrice != null ? round2(it.unitPrice * pull.take) : null;
-        const lineCogs = Number(r.costQty) > 0 ? round2(r.avgCost * Math.min(pull.take, r.costQty)) : null;
+        const sc = saleCostOf(r, pull.take), lineCogs = sc.cost;
         if (lineRevenue != null) revenue = round2(revenue + lineRevenue);
-        if (lineCogs != null) cogs = round2(cogs + lineCogs);
+        addSaleCost(cogsT, sc);
         // This line's own cost, so one card's sales can be split out later (#410).
-        if (lineCogs != null) it.pickedResult.cogs = round2(it.pickedResult.cogs + lineCogs);
+        addSaleCost(lineT, sc);
         // A counter sale can still be cancelled after its cards came off the
         // shelf (#431), and a Manapool order replaced (#489): keep what puts
         // each pull back, with its cost, even once the stack itself is gone.
@@ -8524,7 +8580,9 @@ window.G = (function () {
         shipped += pull.take;
         if (r.listedQty > r.quantity) r.listedQty = Math.max(0, r.quantity);
       }
+      setSaleCost(it.pickedResult, lineT);
     }
+    const cogs = cogsT.cost == null && !cogsT.unknown ? 0 : cogsT.cost;
     const takes = took.takes(); // before the emptied rows go
     state.cards = state.cards.filter(r => r.quantity > 0);
     state.sealed = state.sealed.filter(r => r.quantity > 0);
@@ -8555,7 +8613,7 @@ window.G = (function () {
     // accounting export (BACKLOG.md #19) reads state.pickLists directly, and
     // a pick list is the natural join to its order (p.orderId/p.source),
     // which a history entry doesn't carry.
-    p.revenue = revenue; p.cogs = cogs;
+    p.revenue = revenue; setSaleCost(p, cogsT);
     p.shippingRevenue = shippingRevenue;
     p.fees = p.orderPayment ? p.orderPayment.fee : null;
     p.earnings = p.orderPayment ? p.orderPayment.net : null;
@@ -8609,7 +8667,8 @@ window.G = (function () {
      used to. Each line takes at most what it pulled. Marked like a completion, so
      two devices shipping the same ticket take it once (#214, merge.js). */
   function shipPickedStock(p) {
-    let shipped = 0, revenue = 0, cogs = 0;
+    let shipped = 0, revenue = 0;
+    const cogsT = costTally();
     const took = completionTakes();
     const auditFrom = pendingAudit.length;
     const stacks = pulledStacks(p);
@@ -8617,7 +8676,8 @@ window.G = (function () {
     for (const it of p.lines) {
       const isSealed = it.kind === "sealed", key = pickKey(it);
       const res = it.pickedResult || (it.pickedResult = { pulls: [], shortfall: Number(it.qty) || 0, value: 0, cogs: 0 });
-      res.value = 0; res.cogs = 0;
+      res.value = 0;
+      const lineT = costTally();
       let left = res.pulls.reduce((n, x) => n + (Number(x.qty) || 0), 0);
       for (const s of stacks) {
         if (left <= 0) break;
@@ -8627,9 +8687,9 @@ window.G = (function () {
         left -= take;
         res.value = round2(res.value + take * (r.price == null ? 0 : r.price));
         const lineRevenue = it.unitPrice != null ? round2(it.unitPrice * take) : null;
-        const lineCogs = Number(r.costQty) > 0 ? round2(r.avgCost * Math.min(take, r.costQty)) : null;
+        const sc = saleCostOf(r, take), lineCogs = sc.cost;
         if (lineRevenue != null) revenue = round2(revenue + lineRevenue);
-        if (lineCogs != null) { cogs = round2(cogs + lineCogs); res.cogs = round2(res.cogs + lineCogs); }
+        addSaleCost(cogsT, sc); addSaleCost(lineT, sc);
         lines.push({ name: it.name, set: it.set, collector: it.collector, finish: it.finish,
           qty: take, from: locName(r.locationId), unitPrice: it.unitPrice != null ? it.unitPrice : null });
         logAudit(isSealed
@@ -8642,7 +8702,9 @@ window.G = (function () {
         r.quantity -= take;
         shipped += take;
       }
+      setSaleCost(res, lineT);
     }
+    const cogs = cogsT.cost == null && !cogsT.unknown ? 0 : cogsT.cost;
     const takes = took.takes();
     state.cards = state.cards.filter(r => r.quantity > 0);
     state.sealed = state.sealed.filter(r => r.quantity > 0);
@@ -8658,7 +8720,7 @@ window.G = (function () {
     const made = new Set(prev ? prev.takes.filter(t => t && t.added).map(t => t.kind + "|" + t.id) : []);
     p.completion = { historyId, takes: (prev ? prev.takes : []).concat(takes.filter(t => !made.has(t.kind + "|" + t.id))),
       audit: (prev && Array.isArray(prev.audit) ? prev.audit : []).concat(pendingAudit.splice(auditFrom)), ship: true };
-    p.revenue = revenue; p.cogs = cogs;
+    p.revenue = revenue; setSaleCost(p, cogsT);
     p.shippingRevenue = shippingRevenue;
     p.fees = p.orderPayment ? p.orderPayment.fee : null;
     p.earnings = p.orderPayment ? p.orderPayment.net : null;
@@ -9172,7 +9234,8 @@ window.G = (function () {
     if (!pulled) return [];
     const sealed = it.kind === "sealed";
     // Older lines have no per-line cost (#410): the ticket's, shared by copies.
-    const lineCost = res.cogs != null ? Number(res.cogs) || 0 : ticketShare * pulled;
+    // null is a line whose copies had no cost (#604): they go back with none.
+    const lineCost = res.cogs !== undefined ? Number(res.cogs) || 0 : ticketShare * pulled;
     const each = lineCost > 0 ? lineCost / pulled : 0;
     let template;
     if (sealed) {
@@ -9889,7 +9952,10 @@ window.G = (function () {
       return { ok: true, taken, stillShort: res.shortfall, ticketShort: pickListIsShort(p) };
     }
     const keepPutBack = isCounterSale(p) || isManapoolOrderTicket(p);
-    let value = 0, cogs = 0, revenue = 0, taken = 0;
+    let value = 0, revenue = 0, taken = 0;
+    // The cost so far, as it stands before these copies join it (#604).
+    const pulledOf = l => ((l.pickedResult && l.pickedResult.pulls) || []).reduce((n, x) => n + (Number(x.qty) || 0), 0);
+    const lineT = storedCostTally(res, pulledOf(it)), ticketT = storedCostTally(p, p.lines.reduce((n, l) => n + pulledOf(l), 0));
     for (const { rec: r, take, back } of pulls) {
       const before = r.quantity + (back ? take : 0);   // what the book shows once the copies are put back
       if (back) {
@@ -9898,12 +9964,12 @@ window.G = (function () {
           : (stacksMatching(it).find(x => x !== r && Number(x.costQty) > 0 && x.avgCost != null) || {}).avgCost;
         if (unit != null) applyCost(r, take, unit);
       }
-      const lineCogs = Number(r.costQty) > 0 ? round2(r.avgCost * Math.min(take, r.costQty)) : null;
+      const sc = saleCostOf(r, take), lineCogs = sc.cost;
       const pull = { locationId: r.locationId, qty: take };
       if (keepPutBack && !sealed) pull.back = putBackSnapshot(r, take);
       res.pulls.push(pull);
       value = round2(value + take * (r.price == null ? 0 : r.price));
-      if (lineCogs != null) cogs = round2(cogs + lineCogs);
+      addSaleCost(lineT, sc); addSaleCost(ticketT, sc);
       if (it.unitPrice != null) revenue = round2(revenue + it.unitPrice * take);
       const note = "Chase of a short on " + p.id + (back ? ": found in the bin, put back on the book and taken off" : ": taken from another bin");
       logAudit(sealed
@@ -9921,9 +9987,9 @@ window.G = (function () {
     normalizeMerge({ silent: true });
     res.shortfall -= taken;
     res.value = round2(res.value + value);
-    res.cogs = round2(res.cogs + cogs);
+    setSaleCost(res, lineT);
     p.revenue = round2((Number(p.revenue) || 0) + revenue);
-    p.cogs = round2((Number(p.cogs) || 0) + cogs);
+    setSaleCost(p, ticketT);
     if (isManapoolOrderTicket(p)) p.shipCost = shipCostOfSale(p);
     // The completion's own history event reads the same as the ticket does.
     const h = state.history.find(x => isPickEventOf(x, p));
@@ -12522,7 +12588,7 @@ window.G = (function () {
     addCopies, deleteRecord, normalizeMerge, refreshPrices, COLLECTION_BATCH,
 
     // cost
-    applyCost, removeCost, setCostBasis, allocateLotCost, lotSpend, costSummary,
+    applyCost, removeCost, setCostBasis, allocateLotCost, lotSpend, costSummary, saleCostOf, cogsHtml,
 
     // audit
     logAudit, auditCard, addHistory, queryAudit, clearAuditLog, canClearAuditLog,
